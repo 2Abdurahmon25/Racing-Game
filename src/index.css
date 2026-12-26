@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #161c28;
+    font-family: "Barlow Condensed", "Fredoka", system-ui, -apple-system, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+.font-hud {
+  font-family: "Barlow Condensed", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-shadow {
+  text-shadow: 0 2px 12px rgba(8, 12, 20, 0.72), 0 1px 0 rgba(8, 12, 20, 0.9);
+}
+
+.forza-panel {
+  background: rgba(13, 17, 25, 0.86);
+  border: 1px solid rgba(216, 221, 232, 0.12);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+.forza-skew {
+  transform: skewX(-8deg);
+}
+
+.forza-unskew {
+  transform: skewX(8deg);
+}
+
+.forza-btn {
+  transition: transform 110ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.forza-btn:hover {
+  transform: translateY(-1px);
+}
+
+.forza-btn:active {
+  transform: translateY(1px);
+}
+
+@keyframes redlinePulse {
+  0%, 100% { filter: drop-shadow(0 0 6px rgba(255, 62, 24, 0.85)); }
+  50% { filter: drop-shadow(0 0 14px rgba(62, 248, 255, 0.95)); }
+}
+
+.overdrive-glow {
+  animation: redlinePulse 0.24s infinite;
+}

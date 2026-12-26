@@ -1,0 +1,88 @@
+import * as THREE from 'three';
+import { GameTextures } from '../textures';
+
+const TEXTURE_KEYS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'aoMap',
+  'bumpMap',
+  'metalnessMap',
+  'emissiveMap',
+  'alphaMap',
+] as const;
+
+export function collectProtectedTextures(textures: GameTextures): Set<THREE.Texture> {
+  const set = new Set<THREE.Texture>();
+  const packs = [textures.sand, textures.road, textures.rock];
+  for (const p of packs) {
+    set.add(p.map);
+    set.add(p.normalMap);
+    set.add(p.roughnessMap);
+    set.add(p.aoMap);
+  }
+  set.add(textures.carbon.map);
+  set.add(textures.carbon.normalMap);
+  set.add(textures.carbon.roughnessMap);
+  set.add(textures.carPaint.normalMap);
+  set.add(textures.carPaint.roughnessMap);
+  set.add(textures.carPaint.aoMap);
+  set.add(textures.tireTread.normalMap);
+  set.add(textures.tireTread.roughnessMap);
+  set.add(textures.barrier);
+  set.add(textures.contactShadow);
+  return set;
+}
+
+function disposeMaterial(mat: THREE.Material, protectedTextures?: Set<THREE.Texture>): void {
+  const rec = mat as unknown as Record<string, unknown>;
+  for (const key of TEXTURE_KEYS) {
+    const val = rec[key];
+    if (val instanceof THREE.Texture && !protectedTextures?.has(val)) {
+      val.dispose();
+    }
+  }
+  mat.dispose();
+}
+
+export function disposeObject3DTree(
+  root: THREE.Object3D,
+  protectedTextures?: Set<THREE.Texture>,
+): void {
+  const seenGeos = new Set<THREE.BufferGeometry>();
+  const seenMats = new Set<THREE.Material>();
+
+  root.traverse((obj) => {
+    const anyObj = obj as unknown as {
+      geometry?: THREE.BufferGeometry;
+      material?: THREE.Material | THREE.Material[];
+      dispose?: () => void;
+    };
+
+    if (obj !== root && typeof anyObj.dispose === 'function') {
+      try {
+        anyObj.dispose();
+      } catch {
+        // Ignore special object dispose errors
+      }
+    }
+
+    if (anyObj.geometry && !seenGeos.has(anyObj.geometry)) {
+      seenGeos.add(anyObj.geometry);
+      anyObj.geometry.dispose();
+    }
+
+    const mat = anyObj.material;
+    if (Array.isArray(mat)) {
+      for (const m of mat) {
+        if (m && !seenMats.has(m)) {
+          seenMats.add(m);
+          disposeMaterial(m, protectedTextures);
+        }
+      }
+    } else if (mat && !seenMats.has(mat)) {
+      seenMats.add(mat);
+      disposeMaterial(mat, protectedTextures);
+    }
+  });
+}

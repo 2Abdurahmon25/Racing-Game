@@ -1,0 +1,989 @@
+import { stepAiDriver } from './ai/aiController';
+import {
+  CarId,
+  computeEffectiveCarStats,
+  DEFAULT_UPGRADES,
+  getCarSpec,
+} from './cars';
+import {
+  createInitialModeState,
+  getModeDefinition,
+  GhostFrame,
+  ModeState,
+  stepModeRules,
+} from './modes/modeManager';
+import { computeVehicleDynamicsStep } from './physics/vehiclePhysics';
+import {
+  findNearestShortcutPoint,
+  findNearestTrackPoint,
+  sampleTrackAt,
+  SHOULDER_HALF_WIDTH,
+  TrackData,
+  wrapDistance,
+} from './track';
+import {
+  AiPersonality,
+  CarUpgrades as CarUpgradesType,
+  DifficultyLevel,
+  DrivingAssists,
+  GamePhase,
+  RaceMode,
+  SurfaceType,
+} from './types';
+
+export type { GamePhase };
+
+export interface InputState {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+  boost: boolean;
+  analogSteer?: number;
+  analogThrottle?: number;
+  analogBrake?: number;
+}
+
+export interface DestructionHit {
+  x: number;
+  z: number;
+  kind: 'blockade' | 'rock' | 'car';
+  intensity: number;
+  vx?: number;
+  vz?: number;
+}
+
+export interface RacerState {
+  id: string;
+  name: string;
+  isPlayer: boolean;
+  carId: CarId;
+  color: number;
+  x: number;
+  z: number;
+  vx: number;           // world velocity X
+  vz: number;           // world velocity Z
+  yaw: number;          // radians; 0 faces -Z, positive turns left (+CCW around Y)
+  moveYaw: number;      // smoothed direction of travel for slip-angle & camera alignment
+  speed: number;        // signed longitudinal speed along heading (units/sec)
+  driftAngle: number;   // signed slip angle between nose heading and velocity vector (radians)
+  steerInputSmoothed: number; // progressive rack steering -1..+1 (eliminates A/D microbump!)
+  steerAngle: number;   // visual front wheel angle
+  bodyRoll: number;     // visual corner tilt
+  bodyPitch: number;    // squat on boost / dive on brake / water plane
+  bodyHeave: number;    // suspension vertical travel
+  weightTransfer: number; // -1 nose dive .. +1 rear squat
+  surface: SurfaceType; // active ground surface under wheels
+  wheelSpin: number;    // accumulated wheel angle
+  boostFuel: number;    // 0..100
+  isBoosting: boolean;
+  boostLocked: boolean; // depleted nitro stays locked out until recharged
+  inWater: boolean;     // driving through a desert oasis river crossing
+  wasInWater: boolean;  // previous frame water flag for splash entry burst
+  damageLevel: number;  // 0..1 cumulative cosmetic wear/scuff
+  hitFlash: number;     // 0..1 brief flash on collision
+  prevGear: number;
+  trackIndex: number;
+  trackS: number;
+  onShortcut: boolean;
+  progress: number;     // monotonic race progress (0 at start line, 1 at finish line)
+  lapProgress: number;  // 0..1 progress within current lap
+  lapsCompleted: number;
+  checkpoint: number;   // 0..4 anti-cheat lap checkpoints
+  finished: boolean;
+  eliminated: boolean;
+  finishTime: number;
+  position: number;     // 1..6
+  aiBaseSpeed: number;
+  aiLaneOffset: number;
+  aiLanePhase: number;
+  aiTargetLane: number;
+  aiSkill: number;
+  aiPersonality: AiPersonality;
+  aiStuckTimer: number;
+  collisionCooldown: number;
+}
+
+export interface StepEvents {
+  rockHitIntensity: number;     // 0..1
+  blockadeHitIntensity: number; // 0..1
+  buggyBump: boolean;
+  inWater: boolean;
+  enteredWater: boolean;
+  waterSpeedNorm: number;
+  driftIntensity: number;       // 0..1 normalized player drift slip
+  gearShiftUp: boolean;
+  overtakeDir: -1 | 0 | 1;      // +1 moved up a place, -1 lost a place
+  lapCompleted: boolean;
+  checkpointPassed: boolean;
+  eliminatedRacerId: string | null;
+  driftBanked: number;
+  driftLost: boolean;
+  finishedRace: boolean;
+  boostActive: boolean;
+  destroyedBlockades: number[];
+  destroyedObstacles: number[];
+  destructionHits: DestructionHit[];
+}
+
+export interface RaceState {
+  phase: GamePhase;
+  elapsed: number;
+  topSpeedMph: number;
+  racers: RacerState[];
+  destroyedBlockadeIds: Set<number>;
+  destroyedObstacleIds: Set<number>;
+  assists: DrivingAssists;
+  playerUpgrades: CarUpgradesType;
+  weatherGripMult: number;
+  modeState: ModeState;
+  totalLaps: number;
+  difficulty: DifficultyLevel;
+}
+
+export const DEFAULT_ASSISTS: DrivingAssists = {
+  tractionControl: true,
+  steeringAssist: false,
+  brakingAssist: true,
+};
+
+function getTrackRoadSurface(mapId: string): SurfaceType {
+  if (mapId === 'obsidian-coast' || mapId === 'jade-harbor') return 'damp-asphalt';
+  if (mapId === 'golden-dunes' || mapId === 'amber-mesa') return 'hardpack';
+  if (mapId === 'alpine-circuit') return 'alpine-ice';
+  if (mapId === 'neon-district') return 'neon-wet';
+  return 'tarmac';
+}
+
+export const BUGGY_RADIUS = 1.98;
+export const NORMAL_MAX_SPEED = 37;
+export const BOOST_MAX_SPEED = 56;
+export const REVERSE_MAX_SPEED = -12;
+export const MPH_FACTOR = 2.42;
+
+const AI_CONFIGS: Array<{
+  id: string;
+  name: string;
+  carId: CarId;
+  color: number;
+  startS: number;
+  lane: number;
+  baseSpeed: number;
+  skill: number;
+  personality: AiPersonality;
+}> = [
+  { id: 'ai-1', name: 'Strada',   carId: 'strada',   color: 0xe62238, startS: 23, lane:  0.0, baseSpeed: 34.6, skill: 0.96, personality: 'aggressive' },
+  { id: 'ai-2', name: 'Phantom',  carId: 'phantom',  color: 0x00c48c, startS: 17, lane:  4.5, baseSpeed: 33.5, skill: 0.92, personality: 'technical' },
+  { id: 'ai-3', name: 'Valkyrie', carId: 'valkyrie', color: 0x1e6bff, startS: 12, lane: -4.5, baseSpeed: 32.4, skill: 0.88, personality: 'defensive' },
+  { id: 'ai-4', name: 'Apex',     carId: 'apex',     color: 0xf5b700, startS:  7, lane:  4.2, baseSpeed: 31.4, skill: 0.84, personality: 'balanced' },
+  { id: 'ai-5', name: 'Viper',    carId: 'strada',   color: 0x7c3aed, startS:  2, lane: -4.2, baseSpeed: 30.3, skill: 0.80, personality: 'beginner' },
+];
+
+export function speedToMph(speed: number): number {
+  return Math.max(0, Math.round(Math.abs(speed) * MPH_FACTOR));
+}
+
+export function computeGearFromMph(mph: number): { gear: number; rpmNorm: number } {
+  const gearThresholds = [0, 24, 48, 76, 106, 136, 195];
+  let gear = 1;
+  for (let g = 1; g <= 6; g++) {
+    if (mph >= gearThresholds[g - 1]) gear = g;
+  }
+  const low = gearThresholds[gear - 1];
+  const high = gearThresholds[gear];
+  const band = Math.max(0, Math.min(1.06, (mph - low) / Math.max(1, high - low)));
+  const rpmNorm = mph < 2 ? 0.14 : 0.3 + band * 0.7;
+  return { gear, rpmNorm };
+}
+
+export function yawFromForward(tx: number, tz: number): number {
+  return Math.atan2(-tx, -tz);
+}
+
+export function forwardFromYaw(yaw: number): { fx: number; fz: number } {
+  return { fx: -Math.sin(yaw), fz: -Math.cos(yaw) };
+}
+
+export function normalizeAngle(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+export function createInitialRaceState(
+  track: TrackData,
+  phase: GamePhase = 'title',
+  selectedCarId: CarId = 'apex',
+  selectedColor?: number,
+  options?: {
+    assists?: DrivingAssists;
+    playerUpgrades?: CarUpgradesType;
+    weatherGripMult?: number;
+    mode?: RaceMode;
+    totalLaps?: number;
+    opponentCount?: number;
+    difficulty?: DifficultyLevel;
+    priorGhost?: GhostFrame[];
+    priorBestLap?: number | null;
+  },
+): RaceState {
+  const racers: RacerState[] = [];
+  const roadSurface = getTrackRoadSurface(track.mapId);
+  const mode: RaceMode = options?.mode ?? 'quick-race';
+  const modeDef = getModeDefinition(mode);
+  const totalLaps = Math.max(1, Math.min(5, options?.totalLaps ?? 1));
+  const difficulty: DifficultyLevel = options?.difficulty ?? 'pro';
+  const maxOpp = modeDef.allowOpponents ? (options?.opponentCount ?? 5) : 0;
+  const activeAiConfigs = AI_CONFIGS.slice(0, Math.max(0, Math.min(AI_CONFIGS.length, maxOpp)));
+
+  activeAiConfigs.forEach((cfg, idx) => {
+    const sm = sampleTrackAt(track, cfg.startS);
+    const x = sm.x + sm.nx * cfg.lane;
+    const z = sm.z + sm.nz * cfg.lane;
+    const yaw = yawFromForward(sm.tx, sm.tz);
+    const nearest = findNearestTrackPoint(track, x, z);
+
+    racers.push({
+      id: cfg.id,
+      name: cfg.name,
+      isPlayer: false,
+      carId: cfg.carId,
+      color: cfg.color,
+      x,
+      z,
+      vx: 0,
+      vz: 0,
+      yaw,
+      moveYaw: yaw,
+      speed: 0,
+      driftAngle: 0,
+      steerInputSmoothed: 0,
+      steerAngle: 0,
+      bodyRoll: 0,
+      bodyPitch: 0,
+      bodyHeave: 0,
+      weightTransfer: 0,
+      surface: roadSurface,
+      wheelSpin: 0,
+      boostFuel: 100,
+      isBoosting: false,
+      boostLocked: false,
+      inWater: false,
+      wasInWater: false,
+      damageLevel: 0,
+      hitFlash: 0,
+      prevGear: 1,
+      trackIndex: nearest.index,
+      trackS: cfg.startS,
+      onShortcut: false,
+      progress: (cfg.startS - 32) / (track.totalLength * totalLaps),
+      lapProgress: (cfg.startS - 32) / track.totalLength,
+      lapsCompleted: 0,
+      checkpoint: 0,
+      finished: false,
+      eliminated: false,
+      finishTime: 0,
+      position: idx + 1,
+      aiBaseSpeed: cfg.baseSpeed,
+      aiLaneOffset: cfg.lane,
+      aiLanePhase: idx * 1.3,
+      aiTargetLane: cfg.lane,
+      aiSkill: cfg.skill,
+      aiPersonality: cfg.personality,
+      aiStuckTimer: 0,
+      collisionCooldown: 0,
+    });
+  });
+
+  const spec = getCarSpec(selectedCarId);
+  const playerStartS = -6;
+  const pSample = sampleTrackAt(track, playerStartS);
+  const px = pSample.x;
+  const pz = pSample.z;
+  const pYaw = yawFromForward(pSample.tx, pSample.tz);
+  const pNearest = findNearestTrackPoint(track, px, pz);
+
+  racers.push({
+    id: 'player',
+    name: 'You',
+    isPlayer: true,
+    carId: spec.id,
+    color: selectedColor ?? spec.defaultColor,
+    x: px,
+    z: pz,
+    vx: 0,
+    vz: 0,
+    yaw: pYaw,
+    moveYaw: pYaw,
+    speed: 0,
+    driftAngle: 0,
+    steerInputSmoothed: 0,
+    steerAngle: 0,
+    bodyRoll: 0,
+    bodyPitch: 0,
+    bodyHeave: 0,
+    weightTransfer: 0,
+    surface: roadSurface,
+    wheelSpin: 0,
+    boostFuel: 100,
+    isBoosting: false,
+    boostLocked: false,
+    inWater: false,
+    wasInWater: false,
+    damageLevel: 0,
+    hitFlash: 0,
+    prevGear: 1,
+    trackIndex: pNearest.index,
+    trackS: wrapDistance(playerStartS, track.totalLength),
+    onShortcut: false,
+    progress: (playerStartS - 32) / (track.totalLength * totalLaps),
+    lapProgress: (playerStartS - 32) / track.totalLength,
+    lapsCompleted: 0,
+    checkpoint: 0,
+    finished: false,
+    eliminated: false,
+    finishTime: 0,
+    position: racers.length + 1,
+    aiBaseSpeed: 0,
+    aiLaneOffset: 0,
+    aiLanePhase: 0,
+    aiTargetLane: 0,
+    aiSkill: 1,
+    aiPersonality: 'balanced',
+    aiStuckTimer: 0,
+    collisionCooldown: 0,
+  });
+
+  updatePositions(racers);
+
+  return {
+    phase,
+    elapsed: 0,
+    topSpeedMph: 0,
+    racers,
+    destroyedBlockadeIds: new Set<number>(),
+    destroyedObstacleIds: new Set<number>(),
+    assists: options?.assists ? { ...options.assists } : { ...DEFAULT_ASSISTS },
+    playerUpgrades: options?.playerUpgrades ? { ...options.playerUpgrades } : { ...DEFAULT_UPGRADES },
+    weatherGripMult: options?.weatherGripMult ?? 1.0,
+    modeState: createInitialModeState(
+      mode,
+      totalLaps,
+      difficulty,
+      options?.priorGhost,
+      options?.priorBestLap,
+    ),
+    totalLaps,
+    difficulty,
+  };
+}
+
+export function getPlayerRacer(state: RaceState): RacerState {
+  const player = state.racers.find((r) => r.isPlayer);
+  return player ?? state.racers[state.racers.length - 1];
+}
+
+function updatePositions(racers: RacerState[]): void {
+  const sorted = [...racers].sort((a, b) => {
+    if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+    if (a.finished && b.finished) return a.finishTime - b.finishTime;
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    return b.progress - a.progress;
+  });
+  sorted.forEach((r, idx) => {
+    r.position = idx + 1;
+  });
+}
+
+function updateProgress(
+  racer: RacerState,
+  track: TrackData,
+  elapsed: number,
+  totalLaps: number,
+): { lapCompleted: boolean; finishedRace: boolean } {
+  const nearest = findNearestTrackPoint(track, racer.x, racer.z, racer.trackIndex);
+  const nearSc = findNearestShortcutPoint(track, racer.x, racer.z);
+  const effectiveS = racer.onShortcut && nearSc?.onShortcut ? nearSc.mainS : nearest.s;
+  racer.trackIndex = nearest.index;
+  racer.trackS = effectiveS;
+
+  const finishLineS = 32;
+  const rel = wrapDistance(effectiveS - finishLineS, track.totalLength) / track.totalLength;
+  racer.lapProgress = rel;
+
+  let lapCompleted = false;
+  let finishedRace = false;
+
+  if (racer.checkpoint === 0 && rel > 0.08 && rel < 0.45) {
+    racer.checkpoint = 1;
+  } else if (racer.checkpoint === 1 && rel >= 0.35 && rel < 0.7) {
+    racer.checkpoint = 2;
+  } else if (racer.checkpoint === 2 && rel >= 0.65 && rel < 0.96) {
+    racer.checkpoint = 3;
+  } else if (racer.checkpoint === 3 && rel < 0.15) {
+    racer.lapsCompleted += 1;
+    lapCompleted = true;
+    if (racer.lapsCompleted >= totalLaps) {
+      racer.checkpoint = 4;
+      if (!racer.finished) {
+        racer.finished = true;
+        racer.finishTime = elapsed;
+        finishedRace = true;
+      }
+    } else {
+      racer.checkpoint = 0;
+    }
+  }
+
+  const lapOffset = racer.checkpoint === 0 && rel > 0.75 && racer.lapsCompleted === 0 ? rel - 1 : rel;
+  racer.progress = racer.finished
+    ? 1 + rel / totalLaps
+    : (racer.lapsCompleted + lapOffset) / totalLaps;
+
+  return { lapCompleted, finishedRace };
+}
+
+function isInsideRiver(x: number, z: number, track: TrackData): boolean {
+  for (let i = 0; i < track.rivers.length; i++) {
+    const rv = track.rivers[i];
+    const dx = x - rv.x;
+    const dz = z - rv.z;
+    const along = Math.abs(dx * rv.tx + dz * rv.tz);
+    const lat = Math.abs(dx * rv.nx + dz * rv.nz);
+    if (along < rv.riverWidth * 0.54 && lat < rv.riverSpan * 0.5) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeSmartAiSteering(
+  r: RacerState,
+  state: RaceState,
+  track: TrackData,
+  dt: number,
+): void {
+  stepAiDriver({
+    racer: r,
+    peers: state.racers,
+    track,
+    destroyedObstacleIds: state.destroyedObstacleIds,
+    difficulty: state.difficulty,
+    elapsed: state.elapsed,
+    dt,
+  });
+}
+
+export function stepRace(
+  state: RaceState,
+  track: TrackData,
+  input: InputState,
+  rawDt: number,
+): StepEvents {
+  const events: StepEvents = {
+    rockHitIntensity: 0,
+    blockadeHitIntensity: 0,
+    buggyBump: false,
+    inWater: false,
+    enteredWater: false,
+    waterSpeedNorm: 0,
+    driftIntensity: 0,
+    gearShiftUp: false,
+    overtakeDir: 0,
+    lapCompleted: false,
+    checkpointPassed: false,
+    eliminatedRacerId: null,
+    driftBanked: 0,
+    driftLost: false,
+    finishedRace: false,
+    boostActive: false,
+    destroyedBlockades: [],
+    destroyedObstacles: [],
+    destructionHits: [],
+  };
+
+  if (state.phase !== 'playing') {
+    return events;
+  }
+
+  const dt = Math.min(Math.max(rawDt, 0), 0.05);
+  state.elapsed += dt;
+
+  const player = getPlayerRacer(state);
+  const prevPos = player.position;
+
+  for (const r of state.racers) {
+    if (r.collisionCooldown > 0) r.collisionCooldown = Math.max(0, r.collisionCooldown - dt);
+    if (r.hitFlash > 0) r.hitFlash = Math.max(0, r.hitFlash - dt * 3.5);
+    const spec = getCarSpec(r.carId);
+
+    if (r.isPlayer) {
+      if (r.finished || r.eliminated) {
+        r.vx *= Math.exp(-2.2 * dt);
+        r.vz *= Math.exp(-2.2 * dt);
+        r.speed = Math.hypot(r.vx, r.vz);
+        r.isBoosting = false;
+        r.steerInputSmoothed *= Math.exp(-8 * dt);
+        r.steerAngle *= Math.exp(-8 * dt);
+        r.bodyRoll *= Math.exp(-6 * dt);
+        r.bodyPitch *= Math.exp(-6 * dt);
+        r.driftAngle *= Math.exp(-6 * dt);
+      } else {
+        // Ensure world velocity vector initializes coherently on start or after test overrides
+        if (Math.abs(r.speed) > 0.2 && Math.hypot(r.vx, r.vz) < 0.1) {
+          const { fx: f0, fz: z0 } = forwardFromYaw(r.yaw);
+          r.vx = f0 * r.speed;
+          r.vz = z0 * r.speed;
+        }
+
+        const nearForSurf = findNearestTrackPoint(track, r.x, r.z, r.trackIndex);
+        const nearScSurf = findNearestShortcutPoint(track, r.x, r.z);
+        const onScRoad = Boolean(
+          nearScSurf &&
+            nearScSurf.onShortcut &&
+            track.shortcut &&
+            Math.abs(nearScSurf.lateral) <= track.shortcut.roadHalfWidth,
+        );
+        const roadSurface = getTrackRoadSurface(track.mapId);
+        r.surface = r.inWater
+          ? 'water'
+          : onScRoad || Math.abs(nearForSurf.lateral) <= track.roadHalfWidth
+          ? roadSurface
+          : 'sand';
+
+        const roadYaw = yawFromForward(nearForSurf.tx, nearForSurf.tz);
+        const trackYawOffset = normalizeAngle(roadYaw - r.yaw);
+
+        const stats = computeEffectiveCarStats(spec, state.playerUpgrades);
+        const dyn = computeVehicleDynamicsStep({
+          spec,
+          stats,
+          surface: r.surface,
+          assists: state.assists,
+          weatherGripMult: state.weatherGripMult,
+          vx: r.vx,
+          vz: r.vz,
+          yaw: r.yaw,
+          fallbackSpeed: r.speed,
+          steerInputSmoothed: r.steerInputSmoothed,
+          boostFuel: r.boostFuel,
+          boostLocked: r.boostLocked,
+          driftAngle: r.driftAngle,
+          trackYawOffset,
+          timeSec: state.elapsed,
+          input,
+          dt,
+        });
+
+        r.steerInputSmoothed = dyn.steerInputSmoothed;
+        r.boostFuel = dyn.boostFuel;
+        r.isBoosting = dyn.isBoosting;
+        r.boostLocked = dyn.boostLocked;
+        r.weightTransfer = dyn.weightTransfer;
+        if (dyn.isBoosting) events.boostActive = true;
+
+        r.yaw = normalizeAngle(r.yaw + dyn.yawDelta);
+
+        const { fx, fz } = forwardFromYaw(r.yaw);
+        const rx = -fz;
+        const rz = fx;
+        const fwdVel = dyn.fwdVel;
+        const latVel = dyn.latVel;
+
+        // Reconstruct world velocity (vx, vz)
+        r.vx = fx * fwdVel + rx * latVel;
+        r.vz = fz * fwdVel + rz * latVel;
+        r.speed = fwdVel;
+
+        // Calculate clean slip angle (driftAngle) between heading & velocity direction
+        const vMag = Math.hypot(r.vx, r.vz);
+        if (vMag > 3.5 && fwdVel > 2.0) {
+          const velYaw = yawFromForward(r.vx, r.vz);
+          const rawDrift = normalizeAngle(r.yaw - velYaw);
+          const clampedDrift = Math.max(-0.62, Math.min(0.62, rawDrift));
+          r.driftAngle += (clampedDrift - r.driftAngle) * (1 - Math.exp(-14 * dt));
+          const targetMoveYaw = normalizeAngle(r.yaw - r.driftAngle * 0.85);
+          r.moveYaw += normalizeAngle(targetMoveYaw - r.moveYaw) * (1 - Math.exp(-9 * dt));
+        } else {
+          r.driftAngle *= Math.exp(-10 * dt);
+          r.moveYaw = r.yaw;
+        }
+
+        events.driftIntensity = Math.min(1, Math.max(0, (Math.abs(r.driftAngle) - 0.08) / 0.34));
+
+        const rawSteer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+        const visualCounterSteer =
+          Math.abs(r.driftAngle) > 0.1 && Math.abs(rawSteer) < 0.15
+            ? -r.driftAngle * 0.55
+            : r.steerInputSmoothed * 0.38;
+        r.steerAngle += (Math.max(-0.42, Math.min(0.42, visualCounterSteer)) - r.steerAngle) * (1 - Math.exp(-10 * dt));
+
+        r.bodyRoll += (dyn.targetRoll - r.bodyRoll) * (1 - Math.exp(-6.5 * dt));
+        r.bodyPitch += (dyn.targetPitch - r.bodyPitch) * (1 - Math.exp(-7.5 * dt));
+        r.bodyHeave += (dyn.targetHeave - r.bodyHeave) * (1 - Math.exp(-14 * dt));
+
+        const { gear } = computeGearFromMph(speedToMph(r.speed));
+        if (gear > r.prevGear && (input.forward || dyn.isBoosting)) {
+          events.gearShiftUp = true;
+        }
+        r.prevGear = gear;
+      }
+    } else if (r.eliminated) {
+      r.vx *= Math.exp(-3.2 * dt);
+      r.vz *= Math.exp(-3.2 * dt);
+      r.speed = Math.hypot(r.vx, r.vz);
+      r.isBoosting = false;
+    } else {
+      computeSmartAiSteering(r, state, track, dt);
+    }
+
+    // Advance world position using true velocity vector (vx, vz)
+    r.x += r.vx * dt;
+    r.z += r.vz * dt;
+    r.wheelSpin += (r.speed / 0.48) * dt;
+
+    // Water physics: smooth hydroplane drag & dramatic entry splash detection
+    r.wasInWater = r.inWater;
+    r.inWater = isInsideRiver(r.x, r.z, track);
+    if (r.inWater && !r.isBoosting) {
+      const resist = r.isPlayer ? computeEffectiveCarStats(spec, state.playerUpgrades).offroadPenaltyResist : spec.offroadPenaltyResist;
+      const waterDrag = Math.exp(-(0.92 * (1 - resist * 0.4)) * dt);
+      r.vx *= waterDrag;
+      r.vz *= waterDrag;
+      r.speed *= waterDrag;
+    }
+    if (r.isPlayer && r.inWater) {
+      events.inWater = true;
+      events.waterSpeedNorm = Math.min(1.5, Math.hypot(r.vx, r.vz) / spec.maxSpeed);
+      if (!r.wasInWater && Math.hypot(r.vx, r.vz) > 8) {
+        events.enteredWater = true;
+      }
+    }
+
+    // Off-road sand drag & canyon/shortcut corridor bounds
+    const nearCheck = findNearestTrackPoint(track, r.x, r.z, r.trackIndex);
+    const nearSc = findNearestShortcutPoint(track, r.x, r.z);
+    const onShortcut = Boolean(nearSc && nearSc.onShortcut && track.shortcut);
+    r.onShortcut = onShortcut;
+
+    if (onShortcut && nearSc && track.shortcut) {
+      const scAbsLat = Math.abs(nearSc.lateral);
+      if (scAbsLat > track.shortcut.roadHalfWidth) {
+        const resist = r.isPlayer ? computeEffectiveCarStats(spec, state.playerUpgrades).offroadPenaltyResist : spec.offroadPenaltyResist;
+        const offDrag = Math.exp(-(0.85 * (1 - resist * 0.55)) * dt);
+        r.vx *= offDrag;
+        r.vz *= offDrag;
+        r.speed *= offDrag;
+      }
+      const scMaxLat = track.shortcut.roadHalfWidth + 3.0 - BUGGY_RADIUS;
+      if (scAbsLat > scMaxLat && Math.abs(nearCheck.lateral) > SHOULDER_HALF_WIDTH - 2) {
+        const sign = nearSc.lateral >= 0 ? 1 : -1;
+        r.x = nearSc.x + nearSc.nx * sign * scMaxLat;
+        r.z = nearSc.z + nearSc.nz * sign * scMaxLat;
+      }
+    } else {
+      const absLat = Math.abs(nearCheck.lateral);
+      if (absLat > track.roadHalfWidth) {
+        const resist = r.isPlayer ? computeEffectiveCarStats(spec, state.playerUpgrades).offroadPenaltyResist : spec.offroadPenaltyResist;
+        const offDrag = Math.exp(-(1.05 * (1 - resist * 0.55)) * dt);
+        r.vx *= offDrag;
+        r.vz *= offDrag;
+        r.speed *= offDrag;
+      }
+
+      // Keep inside outer canyon corridor
+      const maxLat = SHOULDER_HALF_WIDTH - BUGGY_RADIUS;
+      if (absLat > maxLat) {
+        const sign = nearCheck.lateral >= 0 ? 1 : -1;
+        r.x = nearCheck.x + nearCheck.nx * sign * maxLat;
+        r.z = nearCheck.z + nearCheck.nz * sign * maxLat;
+        if (Math.hypot(r.vx, r.vz) > 10) {
+          r.vx *= 0.78;
+          r.vz *= 0.78;
+          r.speed *= 0.78;
+          if (r.isPlayer && r.collisionCooldown <= 0) {
+            events.rockHitIntensity = Math.max(events.rockHitIntensity, 0.5);
+            events.destructionHits.push({ x: r.x, z: r.z, kind: 'rock', intensity: 0.5 });
+            r.hitFlash = 0.75;
+            r.damageLevel = Math.min(1, r.damageLevel + 0.08);
+            r.collisionCooldown = 0.28;
+          }
+        }
+      }
+    }
+
+    // Destructible roadside rock boulders & cliff obstacles
+    for (let i = 0; i < track.obstacles.length; i++) {
+      const ob = track.obstacles[i];
+      if (!ob.onEdge || state.destroyedObstacleIds.has(ob.id)) continue;
+      const dx = r.x - ob.x;
+      const dz = r.z - ob.z;
+      const minDist = BUGGY_RADIUS + ob.radius * 0.85;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const impactSpeed = Math.max(Math.abs(r.speed), Math.hypot(r.vx, r.vz));
+        if (ob.kind !== 'cliff' && (impactSpeed > 15 || r.isBoosting)) {
+          state.destroyedObstacleIds.add(ob.id);
+          events.destroyedObstacles.push(ob.id);
+          const mul = r.isPlayer ? 0.68 : 0.76;
+          r.vx *= mul;
+          r.vz *= mul;
+          r.speed *= mul;
+          const intensity = Math.min(1, impactSpeed / spec.maxSpeed);
+          events.destructionHits.push({
+            x: ob.x,
+            z: ob.z,
+            kind: 'rock',
+            intensity,
+            vx: r.vx,
+            vz: r.vz,
+          });
+          if (r.isPlayer) {
+            events.rockHitIntensity = Math.max(events.rockHitIntensity, intensity);
+            r.hitFlash = 1.0;
+            r.damageLevel = Math.min(1, r.damageLevel + 0.14);
+          }
+          continue;
+        }
+
+        const dist = Math.sqrt(distSq);
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const overlap = minDist - dist;
+        r.x += nx * overlap;
+        r.z += nz * overlap;
+
+        const mul = r.isPlayer ? 0.48 : 0.65;
+        r.vx *= mul;
+        r.vz *= mul;
+        r.speed *= mul;
+        if (r.isPlayer && impactSpeed > 6 && r.collisionCooldown <= 0) {
+          const intensity = Math.min(1, impactSpeed / spec.maxSpeed);
+          events.rockHitIntensity = Math.max(events.rockHitIntensity, intensity);
+          events.destructionHits.push({ x: r.x, z: r.z, kind: 'rock', intensity });
+          r.hitFlash = 0.85;
+          r.damageLevel = Math.min(1, r.damageLevel + 0.1);
+          r.collisionCooldown = 0.32;
+        }
+      }
+    }
+
+    // Destructible concrete river blockade barriers
+    for (let i = 0; i < track.rivers.length; i++) {
+      const rv = track.rivers[i];
+      for (let j = 0; j < rv.blockades.length; j++) {
+        const blk = rv.blockades[j];
+        if (state.destroyedBlockadeIds.has(blk.id)) continue;
+
+        const dx = r.x - blk.x;
+        const dz = r.z - blk.z;
+        const localAlong = dx * blk.tx + dz * blk.tz;
+        const localLat = dx * blk.nx + dz * blk.nz;
+
+        const clampedAlong = Math.max(-blk.halfDepth, Math.min(blk.halfDepth, localAlong));
+        const clampedLat = Math.max(-blk.halfWidth, Math.min(blk.halfWidth, localLat));
+        const diffAlong = localAlong - clampedAlong;
+        const diffLat = localLat - clampedLat;
+        const distSq = diffAlong * diffAlong + diffLat * diffLat;
+
+        if (distSq < BUGGY_RADIUS * BUGGY_RADIUS) {
+          const impactSpeed = Math.max(Math.abs(r.speed), Math.hypot(r.vx, r.vz));
+          const intensity = Math.min(1, Math.max(0.35, impactSpeed / spec.maxSpeed));
+
+          if (impactSpeed >= 13 || r.isBoosting) {
+            state.destroyedBlockadeIds.add(blk.id);
+            events.destroyedBlockades.push(blk.id);
+            events.destructionHits.push({
+              x: blk.x,
+              z: blk.z,
+              kind: 'blockade',
+              intensity,
+              vx: r.vx,
+              vz: r.vz,
+            });
+            const mul = r.isPlayer ? 0.56 : 0.7;
+            r.vx *= mul;
+            r.vz *= mul;
+            r.speed *= mul;
+            if (r.isPlayer) {
+              events.blockadeHitIntensity = Math.max(events.blockadeHitIntensity, intensity);
+              r.hitFlash = 1.0;
+              r.damageLevel = Math.min(1, r.damageLevel + 0.18);
+              r.collisionCooldown = 0.28;
+            }
+            continue;
+          }
+
+          const dist = Math.sqrt(distSq);
+          let pushAlong = 0;
+          let pushLat = 0;
+          if (dist > 0.0001) {
+            const overlap = BUGGY_RADIUS - dist;
+            pushAlong = (diffAlong / dist) * overlap;
+            pushLat = (diffLat / dist) * overlap;
+          } else {
+            pushAlong = (localAlong >= 0 ? 1 : -1) * (blk.halfDepth + BUGGY_RADIUS);
+          }
+
+          r.x += blk.tx * pushAlong + blk.nx * pushLat;
+          r.z += blk.tz * pushAlong + blk.nz * pushLat;
+
+          const mul = r.isPlayer ? 0.38 : 0.6;
+          r.vx *= mul;
+          r.vz *= mul;
+          r.speed *= mul;
+          if (r.isPlayer && impactSpeed > 4 && r.collisionCooldown <= 0) {
+            events.blockadeHitIntensity = Math.max(events.blockadeHitIntensity, intensity);
+            events.destructionHits.push({ x: r.x, z: r.z, kind: 'blockade', intensity });
+            r.hitFlash = 0.9;
+            r.collisionCooldown = 0.32;
+          }
+        }
+      }
+    }
+
+    const progRes = updateProgress(r, track, state.elapsed, state.totalLaps);
+    if (r.isPlayer) {
+      if (progRes.lapCompleted) events.lapCompleted = true;
+      if (progRes.finishedRace) {
+        events.finishedRace = true;
+        state.phase = 'gameover';
+      }
+    }
+  }
+
+  // Car-vs-car hard trading-paint collisions
+  for (let i = 0; i < state.racers.length; i++) {
+    for (let j = i + 1; j < state.racers.length; j++) {
+      const a = state.racers[i];
+      const b = state.racers[j];
+      if (a.eliminated || b.eliminated) continue;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const minDist = BUGGY_RADIUS * 1.85;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const halfPush = (minDist - dist) * 0.5;
+        a.x -= nx * halfPush;
+        a.z -= nz * halfPush;
+        b.x += nx * halfPush;
+        b.z += nz * halfPush;
+
+        a.bodyRoll += (Math.random() - 0.5) * 0.06;
+        b.bodyRoll += (Math.random() - 0.5) * 0.06;
+
+        // --- Real momentum exchange -----------------------------------------
+        // Project both cars' velocity onto the collision normal, then swap the
+        // normal components with restitution. This makes a side-swipe shove the
+        // other car sideways instead of just overlapping and popping apart.
+        const avN = a.vx * nx + a.vz * nz;
+        const bvN = b.vx * nx + b.vz * nz;
+        const restitution = 0.42;
+        const combined = (avN - bvN) * (1 + restitution) * 0.5;
+        if (combined > 0) {
+          a.vx -= nx * combined;
+          a.vz -= nz * combined;
+          b.vx += nx * combined;
+          b.vz += nz * combined;
+        }
+
+        // Off-centre hits yaw the recipient — a proper "spin out" nudge.
+        const fx = -Math.sin(a.yaw);
+        const fz = -Math.cos(a.yaw);
+        const leverX = dx * fx + dz * fz;
+        const leverZ = dx * -fz + dz * fx;
+        const lateral = Math.abs(leverZ);
+        if (lateral > 0.4) {
+          const spinDir = leverZ > 0 ? 1 : -1;
+          a.yaw = normalizeAngle(a.yaw + spinDir * Math.min(0.16, combined * 0.011));
+          b.yaw = normalizeAngle(b.yaw - spinDir * Math.min(0.16, combined * 0.011));
+        }
+
+        const relSpeed = Math.abs(avN - bvN) + Math.abs(a.speed - b.speed) + 6;
+        if (relSpeed > 7 && (a.collisionCooldown <= 0 || b.collisionCooldown <= 0)) {
+          events.destructionHits.push({
+            x: (a.x + b.x) * 0.5,
+            z: (a.z + b.z) * 0.5,
+            kind: 'car',
+            intensity: Math.min(1, relSpeed / 24),
+          });
+          a.hitFlash = 0.9;
+          b.hitFlash = 0.9;
+          a.damageLevel = Math.min(1, a.damageLevel + 0.07);
+          b.damageLevel = Math.min(1, b.damageLevel + 0.07);
+          a.speed *= 0.94;
+          b.speed *= 0.94;
+        }
+
+        if ((a.isPlayer || b.isPlayer) && player.collisionCooldown <= 0) {
+          events.buggyBump = true;
+          player.collisionCooldown = 0.25;
+        }
+      }
+    }
+  }
+
+  updatePositions(state.racers);
+
+  const mph = speedToMph(player.speed);
+  if (mph > state.topSpeedMph) {
+    state.topSpeedMph = mph;
+  }
+
+  if (player.position < prevPos) events.overtakeDir = 1;
+  else if (player.position > prevPos) events.overtakeDir = -1;
+
+  // Step mode-specific rules (Time Trial ghost, Checkpoint Rush timer, Elimination knockout, Drift scoring)
+  const sortedRanking = [...state.racers].sort((a, b) => a.position - b.position);
+  const modeTick = stepModeRules({
+    modeState: state.modeState,
+    elapsed: state.elapsed,
+    dt,
+    playerX: player.x,
+    playerZ: player.z,
+    playerYaw: player.yaw,
+    playerSteerAngle: player.steerAngle,
+    playerSpeedMph: mph,
+    playerDriftRad: player.driftAngle,
+    playerInWater: player.inWater,
+    playerLapProgress: player.lapProgress,
+    playerLapCompleted: events.lapCompleted,
+    hardCrash: Math.max(events.rockHitIntensity, events.blockadeHitIntensity) > 0.45,
+    activeRacerRanking: sortedRanking,
+  });
+
+  if (modeTick.checkpointPassed) events.checkpointPassed = true;
+  if (modeTick.driftBanked > 0) events.driftBanked = modeTick.driftBanked;
+  if (modeTick.driftLost) events.driftLost = true;
+
+  if (modeTick.eliminatedRacerId) {
+    events.eliminatedRacerId = modeTick.eliminatedRacerId;
+    const victim = state.racers.find((r) => r.id === modeTick.eliminatedRacerId);
+    if (victim) victim.eliminated = true;
+    updatePositions(state.racers);
+  }
+
+  if (modeTick.endedByMode) {
+    if (modeTick.playerWonByMode) {
+      player.finished = true;
+      player.finishTime = state.elapsed;
+    }
+    events.finishedRace = true;
+    state.phase = 'gameover';
+  }
+
+  // On final finish of drift challenge, auto-bank any remaining clean active drift points
+  if (events.finishedRace && state.modeState.mode === 'drift-challenge' && state.modeState.activeDriftPoints > 0) {
+    const finalBank = Math.round(state.modeState.activeDriftPoints * state.modeState.driftMultiplier);
+    state.modeState.driftScore += finalBank;
+    state.modeState.activeDriftPoints = 0;
+    events.driftBanked += finalBank;
+  }
+
+  return events;
+}

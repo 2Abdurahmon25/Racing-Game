@@ -1,0 +1,6 @@
+{
+  "name": "Salmon Drift",
+  "description": "Realistic 3D canyon, volcanic coast, and Sahara dunes drift racing with interactive 3D showroom garage, combustion nitro boost, and river crossings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
