@@ -163,12 +163,18 @@ export function buildCircuitProps(
   const accent =
     cfg.id === 'neon-district'
       ? '#ff3fd0'
-      : cfg.id === 'emerald-valley'
+      : cfg.id === 'emerald-valley' || cfg.id === 'redwood-canopy' || cfg.id === 'willow-countryside'
       ? '#22c55e'
-      : cfg.id === 'jade-harbor'
+      : cfg.id === 'jade-harbor' || cfg.id === 'pacific-highway'
       ? '#14b8a6'
-      : cfg.id === 'amber-mesa'
+      : cfg.id === 'frostveil-tundra' || cfg.id === 'cloudpeak-pass'
+      ? '#38bdf8'
+      : cfg.id === 'verdant-wasteland'
+      ? '#84cc16'
+      : cfg.id === 'amber-mesa' || cfg.id === 'golden-farmland' || cfg.id === 'kalahari-desert'
       ? '#f59e0b'
+      : cfg.id === 'iron-foundry'
+      ? '#f97316'
       : '#ff5a00';
   const rw = track.roadHalfWidth;
 

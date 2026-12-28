@@ -1,6 +1,17 @@
-import { ChaseCameraPreset, DifficultyLevel, LocalPreferences } from '../types';
+import { ChaseCameraPreset, DifficultyLevel, KeyBindings, LocalPreferences } from '../types';
 
-const PREFS_KEY = 'salmon_drift_prefs_v1';
+const PREFS_KEY = 'salmon_drift_prefs_v2';
+
+export const DEFAULT_KEY_BINDINGS: KeyBindings = {
+  accelerate: 'KeyW',
+  brake: 'KeyS',
+  steerLeft: 'KeyA',
+  steerRight: 'KeyD',
+  boost: 'Space',
+  cameraCycle: 'KeyC',
+  pause: 'KeyP',
+  restart: 'KeyR',
+};
 
 export const DEFAULT_LOCAL_PREFERENCES: LocalPreferences = {
   assists: {
@@ -22,23 +33,55 @@ export const DEFAULT_LOCAL_PREFERENCES: LocalPreferences = {
     showMinimap: true,
     unitSystem: 'mph',
     cameraPreset: 'chase',
+    cameraFov: 68,
+    cameraShake: 1.0,
+    cameraSmoothness: 1.0,
+    showTelemetryBar: true,
   },
+  keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
 
-function clamp01(val: unknown, fallback: number): number {
+function clampRange(val: unknown, min: number, max: number, fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
-  return Math.max(0, Math.min(1, val));
+  return Math.max(min, Math.min(max, val));
+}
+
+function clamp01(val: unknown, fallback: number): number {
+  return clampRange(val, 0, 1, fallback);
+}
+
+function safeKey(val: unknown, fallback: string): string {
+  return typeof val === 'string' && val.length > 0 && val.length <= 24 ? val : fallback;
+}
+
+export function formatKeyCodeLabel(code: string): string {
+  if (code === 'Space') return 'SPACE';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Arrow')) return code.slice(5).toUpperCase();
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'SHIFT';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'CTRL';
+  return code.toUpperCase();
 }
 
 export function loadLocalPreferences(): LocalPreferences {
   const def = structuredClone(DEFAULT_LOCAL_PREFERENCES);
   try {
     if (typeof window === 'undefined' || !window.localStorage) return def;
-    const raw = window.localStorage.getItem(PREFS_KEY);
+    const raw =
+      window.localStorage.getItem(PREFS_KEY) ??
+      window.localStorage.getItem('salmon_drift_prefs_v1');
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<LocalPreferences>;
     const validDiffs: DifficultyLevel[] = ['rookie', 'pro', 'ace', 'legend'];
-    const validCams: ChaseCameraPreset[] = ['chase', 'far', 'hood'];
+    const validCams: ChaseCameraPreset[] = [
+      'chase',
+      'far',
+      'hood',
+      'cockpit',
+      'bumper',
+      'cinematic',
+    ];
 
     return {
       assists: {
@@ -64,6 +107,20 @@ export function loadLocalPreferences(): LocalPreferences {
         cameraPreset: validCams.includes(parsed.ui?.cameraPreset as ChaseCameraPreset)
           ? (parsed.ui?.cameraPreset as ChaseCameraPreset)
           : def.ui.cameraPreset,
+        cameraFov: clampRange(parsed.ui?.cameraFov, 56, 86, def.ui.cameraFov),
+        cameraShake: clampRange(parsed.ui?.cameraShake, 0, 1.5, def.ui.cameraShake),
+        cameraSmoothness: clampRange(parsed.ui?.cameraSmoothness, 0.5, 1.6, def.ui.cameraSmoothness),
+        showTelemetryBar: Boolean(parsed.ui?.showTelemetryBar ?? def.ui.showTelemetryBar),
+      },
+      keyBindings: {
+        accelerate: safeKey(parsed.keyBindings?.accelerate, def.keyBindings.accelerate),
+        brake: safeKey(parsed.keyBindings?.brake, def.keyBindings.brake),
+        steerLeft: safeKey(parsed.keyBindings?.steerLeft, def.keyBindings.steerLeft),
+        steerRight: safeKey(parsed.keyBindings?.steerRight, def.keyBindings.steerRight),
+        boost: safeKey(parsed.keyBindings?.boost, def.keyBindings.boost),
+        cameraCycle: safeKey(parsed.keyBindings?.cameraCycle, def.keyBindings.cameraCycle),
+        pause: safeKey(parsed.keyBindings?.pause, def.keyBindings.pause),
+        restart: safeKey(parsed.keyBindings?.restart, def.keyBindings.restart),
       },
     };
   } catch {

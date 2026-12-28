@@ -1,4 +1,5 @@
 import React from 'react';
+import { Camera, Pause, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { MinimapTrackData } from '../game/desertScene';
 import { GamePhase, InputState } from '../game/raceLogic';
 import { MapConfig } from '../game/maps';
@@ -31,6 +32,10 @@ export interface HudDomRefs {
   minimapRef: React.RefObject<MinimapHandle | null>;
   perfTextRef: React.RefObject<HTMLDivElement | null>;
   shiftLedRefs: React.RefObject<Array<HTMLSpanElement | null>>;
+  telemetryAvgRef?: React.RefObject<HTMLSpanElement | null>;
+  telemetryDriftRef?: React.RefObject<HTMLSpanElement | null>;
+  telemetryBoostRef?: React.RefObject<HTMLSpanElement | null>;
+  cameraLabelRef?: React.RefObject<HTMLSpanElement | null>;
 }
 
 interface RaceHudProps {
@@ -41,11 +46,13 @@ interface RaceHudProps {
   trackMinimapData: MinimapTrackData | null;
   showMinimap: boolean;
   showPerfOverlay: boolean;
+  showTelemetryBar?: boolean;
   unitLabel: 'MPH' | 'KM/H';
   refs: HudDomRefs;
   onMute: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onPause: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onRestart: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onCycleCamera?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onTouchInput: (partial: Partial<InputState>) => void;
 }
 
@@ -57,110 +64,116 @@ export function RaceHud({
   trackMinimapData,
   showMinimap,
   showPerfOverlay,
+  showTelemetryBar = true,
   unitLabel,
   refs,
   onMute,
   onPause,
   onRestart,
+  onCycleCamera,
   onTouchInput,
 }: RaceHudProps) {
   const visible = phase === 'playing' || phase === 'paused';
 
   return (
     <>
-      {/* Screen-edge turquoise water lens droplet splash overlay during river crossings */}
+      {/* Water lens droplet overlay */}
       <div
         ref={refs.waterOverlayRef}
         className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-150"
         style={{
           opacity: 0,
           background:
-            'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 54%, rgba(84,230,255,0.22) 86%, rgba(185,248,255,0.42) 100%)',
+            'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 54%, rgba(56,189,248,0.2) 86%, rgba(186,230,253,0.38) 100%)',
         }}
       >
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full opacity-65">
-          <circle cx="8" cy="18" r="1.4" fill="#bde4ea" />
-          <circle cx="14" cy="82" r="2.1" fill="#8fd6e4" />
-          <circle cx="6" cy="54" r="1.1" fill="#cce7ec" />
-          <circle cx="91" cy="22" r="1.6" fill="#b4dfea" />
-          <circle cx="87" cy="79" r="2.3" fill="#80d2e2" />
-          <circle cx="94" cy="60" r="1.2" fill="#cce7ec" />
-          <circle cx="24" cy="91" r="1.5" fill="#a8dce8" />
-          <circle cx="76" cy="89" r="1.7" fill="#bce3eb" />
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full opacity-60">
+          <circle cx="8" cy="18" r="1.4" fill="#bae6fd" />
+          <circle cx="14" cy="82" r="2.1" fill="#7dd3fc" />
+          <circle cx="6" cy="54" r="1.1" fill="#e0f2fe" />
+          <circle cx="91" cy="22" r="1.6" fill="#bae6fd" />
+          <circle cx="87" cy="79" r="2.3" fill="#7dd3fc" />
+          <circle cx="94" cy="60" r="1.2" fill="#e0f2fe" />
+          <circle cx="24" cy="91" r="1.5" fill="#bae6fd" />
+          <circle cx="76" cy="89" r="1.7" fill="#bae6fd" />
         </svg>
       </div>
 
       <div
-        className={`pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6 ${
+        className={`pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-5 ${
           visible ? 'visible' : 'hidden'
         }`}
       >
-        {/* Center status badges floated independently so mobile left/right HUD never overflows */}
-        <div className="pointer-events-none absolute top-3 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1 sm:top-5">
+        {/* Center floating alerts */}
+        <div className="pointer-events-none absolute top-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1">
           <div
             ref={refs.waterBadgeRef}
-            className="hud-shadow whitespace-nowrap text-xs font-extrabold tracking-[0.18em] text-cyan-200 uppercase transition-opacity duration-150 sm:text-sm"
+            className="hud-glass rounded-full px-3 py-0.5 whitespace-nowrap text-[11px] font-bold tracking-[0.16em] text-cyan-200 uppercase transition-opacity duration-150"
             style={{ opacity: 0, visibility: 'hidden' }}
           >
             Hydroplane Surge
           </div>
           <div
             ref={refs.shortcutBadgeRef}
-            className="hud-shadow whitespace-nowrap text-[11px] font-extrabold tracking-[0.18em] text-amber-300 uppercase transition-opacity duration-150 sm:text-xs"
+            className="hud-glass rounded-full px-3 py-0.5 whitespace-nowrap text-[11px] font-bold tracking-[0.16em] text-amber-300 uppercase transition-opacity duration-150"
             style={{ opacity: 0, visibility: 'hidden' }}
           >
-            Shortcut Cut
+            Shortcut Line
           </div>
         </div>
 
+        {/* Top Bar: Race Position (Left) & Speedometer Cluster (Right) */}
         <div className="flex items-start justify-between gap-2 sm:gap-4">
-          <div className="flex min-w-0 flex-1 flex-col items-start">
-            <span className="hud-shadow truncate text-[11px] font-bold tracking-[0.18em] text-amber-300/90 uppercase sm:text-xs sm:tracking-[0.22em]">
-              POSITION · {activeMap.name}{routeVariantLabel ? ` · ${routeVariantLabel}` : ''}
+          <div className="hud-glass flex min-w-0 flex-col items-start rounded-2xl px-3.5 py-2.5">
+            <span className="max-w-[200px] truncate text-[10px] font-semibold tracking-[0.14em] text-amber-300/90 uppercase sm:max-w-[280px]">
+              {activeMap.name}
+              {routeVariantLabel ? ` · ${routeVariantLabel}` : ''}
             </span>
-            <span
-              ref={refs.posValRef}
-              data-testid="hud-position"
-              className="font-hud hud-shadow text-4xl leading-none font-extrabold text-[#d8dde8] italic sm:text-6xl"
-            >
-              6/6
-            </span>
-            <div className="mt-2 flex items-center gap-2">
+            <div className="flex items-baseline gap-3">
+              <span
+                ref={refs.posValRef}
+                data-testid="hud-position"
+                className="font-display text-3xl leading-none font-bold text-white sm:text-5xl"
+              >
+                6/6
+              </span>
+              <div className="flex flex-col">
+                <span
+                  ref={refs.modePrimaryRef}
+                  data-testid="hud-mode-primary"
+                  className="font-display text-sm leading-tight font-bold text-amber-300 sm:text-base"
+                >
+                  0:00.0
+                </span>
+                <span
+                  ref={refs.modeSecondaryRef}
+                  className="text-[10px] font-semibold tracking-wider text-slate-300 uppercase"
+                />
+              </div>
+            </div>
+            <div className="mt-2 flex w-full items-center gap-2">
               <span
                 ref={refs.lapValRef}
                 data-testid="hud-lap"
-                className="hud-shadow text-xs font-bold tracking-widest text-[#d8dde8]/90 uppercase"
+                className="font-display shrink-0 text-[11px] font-semibold tracking-wider text-slate-200 uppercase"
               >
-                LAP 1/1
+                Lap 1/1
               </span>
-              <div className="h-2 w-20 overflow-hidden rounded-sm bg-black/50 sm:w-32">
+              <div className="h-1.5 w-20 overflow-hidden rounded-full bg-white/12 sm:w-28">
                 <div
                   ref={refs.progressFillRef}
-                  className="h-full w-full origin-left bg-[#ff6414]"
+                  className="h-full w-full origin-left rounded-full bg-amber-400"
                   style={{ transform: 'scaleX(0)' }}
                 />
               </div>
             </div>
-            <div className="mt-1.5 flex flex-col items-start">
-              <span
-                ref={refs.modePrimaryRef}
-                data-testid="hud-mode-primary"
-                className="font-hud hud-shadow text-base leading-tight font-extrabold tracking-wide text-amber-200/95 italic sm:text-lg"
-              >
-                0:00.0
-              </span>
-              <span
-                ref={refs.modeSecondaryRef}
-                className="hud-shadow text-[11px] font-bold tracking-wider text-slate-200/85 uppercase"
-              />
-            </div>
             <div
               ref={refs.driftBadgeRef}
-              className="hud-shadow mt-1 flex items-baseline gap-1.5 text-sm font-extrabold tracking-widest text-amber-300/90 uppercase transition-opacity duration-100"
+              className="mt-1 flex items-baseline gap-1.5 text-[11px] font-semibold tracking-wider text-amber-300 uppercase transition-opacity duration-100"
               style={{ opacity: 0 }}
             >
-              <span>DRIFT</span>
-              <span ref={refs.driftDegRef} className="font-hud text-xl text-[#d8dde8] italic">
+              <span>Drift</span>
+              <span ref={refs.driftDegRef} className="font-display text-sm font-bold text-white">
                 0°
               </span>
             </div>
@@ -169,45 +182,47 @@ export function RaceHud({
           <div className="flex shrink-0 flex-col items-end">
             <div
               ref={refs.speedoClusterRef}
-              className="relative flex w-36 flex-col items-center justify-center rounded-2xl border border-white/15 bg-[#0a0e16]/82 px-2.5 py-2 shadow-xl transition-transform duration-75 sm:w-44 sm:py-2.5"
+              className="hud-glass relative flex w-36 flex-col items-center justify-center rounded-2xl px-3 py-2.5 transition-transform duration-75 sm:w-44"
             >
-              <div className="mb-0.5 flex items-center gap-1">
+              {/* Shift LED bar */}
+              <div className="mb-1 flex items-center gap-1">
                 {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
                   <span
                     key={idx}
                     ref={(el) => {
                       refs.shiftLedRefs.current[idx] = el;
                     }}
-                    className="h-1.5 w-2.5 rounded-xs transition-opacity duration-75"
+                    className="h-1 w-2.5 rounded-full transition-opacity duration-75"
                     style={{
                       opacity: 0.2,
-                      backgroundColor: idx >= 6 ? '#3ef8ff' : idx >= 4 ? '#ff2d1a' : '#ffaa00',
+                      backgroundColor: idx >= 6 ? '#38bdf8' : idx >= 4 ? '#f43f5e' : '#f59e0b',
                     }}
                   />
                 ))}
               </div>
 
-              <svg viewBox="0 0 140 105" className="w-36 overflow-visible sm:w-40">
+              {/* Clean precision SVG tachometer */}
+              <svg viewBox="0 0 140 105" className="w-32 overflow-visible sm:w-36">
                 <path
                   d="M 24 88 A 54 54 0 1 1 116 88"
                   fill="none"
-                  stroke="rgba(255,255,255,0.14)"
-                  strokeWidth="9"
+                  stroke="rgba(255,255,255,0.12)"
+                  strokeWidth="7"
                   strokeLinecap="round"
                 />
                 <path
                   d="M 106 38 A 54 54 0 0 1 116 88"
                   fill="none"
-                  stroke="rgba(255,45,26,0.38)"
-                  strokeWidth="9"
+                  stroke="rgba(244,63,94,0.34)"
+                  strokeWidth="7"
                   strokeLinecap="round"
                 />
                 <path
                   ref={refs.tachArcRef}
                   d="M 24 88 A 54 54 0 1 1 116 88"
                   fill="none"
-                  stroke="#ff7a18"
-                  strokeWidth="9"
+                  stroke="#f59e0b"
+                  strokeWidth="7"
                   strokeLinecap="round"
                   strokeDasharray="236"
                   strokeDashoffset="236"
@@ -216,8 +231,8 @@ export function RaceHud({
                 {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((t) => {
                   const deg = -128 + (t / 8) * 256;
                   const rad = ((deg - 90) * Math.PI) / 180;
-                  const x1 = 70 + Math.cos(rad) * 43;
-                  const y1 = 62 + Math.sin(rad) * 43;
+                  const x1 = 70 + Math.cos(rad) * 44;
+                  const y1 = 62 + Math.sin(rad) * 44;
                   const x2 = 70 + Math.cos(rad) * 51;
                   const y2 = 62 + Math.sin(rad) * 51;
                   return (
@@ -227,9 +242,9 @@ export function RaceHud({
                       y1={y1}
                       x2={x2}
                       y2={y2}
-                      stroke={t >= 7 ? '#e64035' : '#cfd6e3'}
-                      strokeOpacity={t >= 7 ? 0.9 : 0.55}
-                      strokeWidth="2"
+                      stroke={t >= 7 ? '#f43f5e' : '#e2e8f0'}
+                      strokeOpacity={t >= 7 ? 0.85 : 0.42}
+                      strokeWidth="1.6"
                     />
                   );
                 })}
@@ -242,8 +257,8 @@ export function RaceHud({
                     transition: 'transform 55ms ease-out',
                   }}
                 >
-                  <polygon points="67.8,65 72.2,65 70.6,12 69.4,12" fill="#ff4d1a" />
-                  <circle cx="70" cy="62" r="5.5" fill="#1b2232" stroke="#cfd6e3" strokeWidth="1.8" />
+                  <polygon points="68.4,64 71.6,64 70.4,13 69.6,13" fill="#f59e0b" />
+                  <circle cx="70" cy="62" r="4.5" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1.5" />
                 </g>
               </svg>
 
@@ -251,33 +266,36 @@ export function RaceHud({
                 <span
                   ref={refs.mphValRef}
                   data-testid="hud-speed"
-                  className="font-hud hud-shadow text-4xl leading-none font-extrabold text-[#d8dde8] italic"
+                  className="font-display text-3xl leading-none font-bold text-white sm:text-4xl"
                 >
                   0
                 </span>
                 <span
                   ref={refs.unitLabelRef}
                   data-testid="hud-speed-unit"
-                  className="hud-shadow text-xs font-extrabold tracking-wider text-amber-300/90 italic"
+                  className="text-[10px] font-semibold tracking-wider text-amber-300 uppercase"
                 >
                   {unitLabel}
                 </span>
-                <span className="ml-1 rounded bg-white/12 px-1.5 py-0.5 text-[11px] font-extrabold text-cyan-200/90">
+                <span className="font-display ml-1 rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
                   G<span ref={refs.gearValRef}>1</span>
                 </span>
               </div>
 
-              <div className="mt-1 flex w-full items-center gap-1.5 px-1">
-                <span className="text-[10px] font-extrabold tracking-wider text-cyan-300">N2O</span>
-                <div className="relative h-2 flex-1 overflow-hidden rounded-sm border border-white/25 bg-black/60">
+              {/* N2O bar with v2.2.2 30% rearm lockout tick */}
+              <div className="mt-2 flex w-full items-center gap-1.5">
+                <span className="font-display text-[9px] font-bold tracking-wider text-cyan-300">
+                  N2O
+                </span>
+                <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-white/12">
                   <div
                     ref={refs.boostFillRef}
-                    className="h-full w-full origin-left bg-[#ff6414]"
+                    className="h-full w-full origin-left rounded-full bg-amber-400"
                     style={{ transform: 'scaleX(1)' }}
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-0 bottom-0 w-px bg-white/45"
+                    className="pointer-events-none absolute top-0 bottom-0 w-px bg-white/60"
                     style={{ left: `${BOOST_REARM_THRESHOLD}%` }}
                   />
                 </div>
@@ -285,59 +303,55 @@ export function RaceHud({
 
               <div
                 ref={refs.overdriveLabelRef}
-                className="overdrive-glow mt-0.5 text-[10px] font-extrabold tracking-[0.2em] text-cyan-300 uppercase transition-opacity duration-75"
+                className="overdrive-glow font-display mt-1 text-[9px] font-bold tracking-[0.18em] text-cyan-300 uppercase transition-opacity duration-75"
                 style={{ opacity: 0 }}
               >
-                Turbo Overdrive
+                Afterburner
               </div>
             </div>
 
+            {/* Compact action icons */}
             {phase === 'playing' && (
-              <div className="pointer-events-auto mt-2.5 flex items-center gap-1.5">
+              <div className="pointer-events-auto mt-2 flex items-center gap-1.5">
+                {onCycleCamera && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="hud-camera-btn"
+                    onClick={onCycleCamera}
+                    aria-label="Cycle camera angle"
+                    className="hud-glass flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-[10px] font-semibold text-slate-100 uppercase hover:bg-white/15"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-cyan-300" />
+                    <span ref={refs.cameraLabelRef}>Chase</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   tabIndex={-1}
                   onClick={onMute}
                   aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                  className="forza-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-black/55 text-[#d8dde8] hover:bg-black/75"
+                  className="hud-glass flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-100 hover:bg-white/15"
                 >
-                  {muted ? (
-                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M11 5L6 9H2v6h4l5 4V5z" fill="currentColor" />
-                      <line x1="23" y1="9" x2="17" y2="15" />
-                      <line x1="17" y1="9" x2="23" y2="15" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M11 5L6 9H2v6h4l5 4V5z" fill="currentColor" />
-                      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-                      <path d="M18.5 5.5a9 9 0 0 1 0 13" />
-                    </svg>
-                  )}
+                  {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
                 </button>
                 <button
                   type="button"
                   tabIndex={-1}
                   onClick={onPause}
                   aria-label="Pause race"
-                  className="forza-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-black/55 text-[#d8dde8] hover:bg-black/75"
+                  className="hud-glass flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-100 hover:bg-white/15"
                 >
-                  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
-                    <rect x="6" y="4" width="4.5" height="16" rx="1" />
-                    <rect x="13.5" y="4" width="4.5" height="16" rx="1" />
-                  </svg>
+                  <Pause className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
                   tabIndex={-1}
                   onClick={onRestart}
                   aria-label="Restart race"
-                  className="forza-btn flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-black/55 text-[#d8dde8] hover:bg-black/75"
+                  className="hud-glass flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-100 hover:bg-white/15"
                 >
-                  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                    <path d="M3 3v5h5" />
-                  </svg>
+                  <RotateCcw className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}
@@ -350,21 +364,51 @@ export function RaceHud({
           </div>
         </div>
 
+        {/* Bottom Row: Minimap (Left) + Optional Live Telemetry Strip (Right) */}
         <div className="flex flex-col gap-2">
-          {showMinimap && (
-            <div className="self-start">
-              <MinimapCanvas
-                trackData={trackMinimapData}
-                visible={showMinimap}
-                refHandle={refs.minimapRef}
-              />
-            </div>
-          )}
+          <div className="flex items-end justify-between gap-3">
+            {showMinimap ? (
+              <div className="self-start">
+                <MinimapCanvas
+                  trackData={trackMinimapData}
+                  visible={showMinimap}
+                  refHandle={refs.minimapRef}
+                />
+              </div>
+            ) : (
+              <div />
+            )}
+
+            {showTelemetryBar && phase === 'playing' && (
+              <div className="hud-glass hidden items-center gap-4 rounded-xl px-3.5 py-2 sm:flex">
+                <div className="text-right">
+                  <div className="text-[9px] font-semibold tracking-wider text-slate-400 uppercase">Avg</div>
+                  <div className="font-display text-xs font-bold text-slate-100">
+                    <span ref={refs.telemetryAvgRef}>0</span> {unitLabel}
+                  </div>
+                </div>
+                <div className="h-5 w-px bg-white/10" />
+                <div className="text-right">
+                  <div className="text-[9px] font-semibold tracking-wider text-slate-400 uppercase">Peak Drift</div>
+                  <div className="font-display text-xs font-bold text-amber-300">
+                    <span ref={refs.telemetryDriftRef}>0</span>°
+                  </div>
+                </div>
+                <div className="h-5 w-px bg-white/10" />
+                <div className="text-right">
+                  <div className="text-[9px] font-semibold tracking-wider text-slate-400 uppercase">Boost</div>
+                  <div className="font-display text-xs font-bold text-cyan-300">
+                    <span ref={refs.telemetryBoostRef}>0.0</span>s
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
           {phase === 'playing' && <MobileControls onTouchInput={onTouchInput} />}
         </div>
       </div>
 
-      {/* Centered 3-2-1-GO starting grid flyover countdown */}
+      {/* Centered 3-2-1-GO countdown */}
       <div
         ref={refs.countdownOverlayRef}
         className="pointer-events-none fixed inset-0 z-15 flex flex-col items-center justify-center"
@@ -372,12 +416,12 @@ export function RaceHud({
       >
         <span
           ref={refs.countdownTextRef}
-          className="font-hud hud-shadow text-8xl font-extrabold tracking-wider text-[#ff6414] italic sm:text-9xl"
+          className="font-display hud-shadow text-8xl font-extrabold tracking-tight text-amber-400 sm:text-9xl"
         >
           3
         </span>
-        <span className="hud-shadow mt-2 text-xs font-bold tracking-[0.25em] text-slate-200 uppercase">
-          Hold Gas To Rev · Space To Skip
+        <span className="hud-shadow mt-2 text-xs font-semibold tracking-[0.22em] text-slate-200 uppercase">
+          Hold Throttle · Space To Skip
         </span>
       </div>
     </>

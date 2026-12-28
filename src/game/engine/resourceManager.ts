@@ -31,6 +31,16 @@ export function collectProtectedTextures(textures: GameTextures): Set<THREE.Text
   set.add(textures.tireTread.roughnessMap);
   set.add(textures.barrier);
   set.add(textures.contactShadow);
+  set.add(textures.brakeRotor.map);
+  set.add(textures.brakeRotor.roughnessMap);
+  set.add(textures.dashboard);
+  set.add(textures.broadleaf);
+  set.add(textures.wheatCrop);
+  set.add(textures.wildflower);
+  set.add(textures.signs.speed);
+  set.add(textures.signs.curve);
+  set.add(textures.signs.crossing);
+  set.add(textures.signs.highway);
   return set;
 }
 
@@ -48,6 +58,7 @@ function disposeMaterial(mat: THREE.Material, protectedTextures?: Set<THREE.Text
 export function disposeObject3DTree(
   root: THREE.Object3D,
   protectedTextures?: Set<THREE.Texture>,
+  protectedMaterials?: Set<THREE.Material>,
 ): void {
   const seenGeos = new Set<THREE.BufferGeometry>();
   const seenMats = new Set<THREE.Material>();
@@ -75,12 +86,12 @@ export function disposeObject3DTree(
     const mat = anyObj.material;
     if (Array.isArray(mat)) {
       for (const m of mat) {
-        if (m && !seenMats.has(m)) {
+        if (m && !seenMats.has(m) && !protectedMaterials?.has(m)) {
           seenMats.add(m);
           disposeMaterial(m, protectedTextures);
         }
       }
-    } else if (mat && !seenMats.has(mat)) {
+    } else if (mat && !seenMats.has(mat) && !protectedMaterials?.has(mat)) {
       seenMats.add(mat);
       disposeMaterial(mat, protectedTextures);
     }

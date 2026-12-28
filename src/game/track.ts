@@ -1,4 +1,5 @@
 import { getMapConfig, MapConfig, MapId, RiverBlueprint, ShortcutBlueprint } from './maps';
+import { mulberry32 } from './engine/rng';
 import type { RouteVariantInfo, RouteVariantMode } from './types';
 
 export interface Vec2 {
@@ -106,16 +107,7 @@ export const ROAD_HALF_WIDTH = 12.2;
 export const SHOULDER_HALF_WIDTH = 20.5;
 export const SHORTCUT_HALF_WIDTH = 7.4;
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+// mulberry32 imported from ./engine/rng (Technique #10)
 
 function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
   const t2 = t * t;
@@ -133,8 +125,13 @@ const ROCK_COLORS = [0x9a5b3a, 0xb26d46, 0x844b2f, 0xa8643f, 0x764128];
 
 const VARIANT_MODES: RouteVariantMode[] = ['chicane', 'sweeper', 'reverse', 'split'];
 
-export function rollRouteSeed(): number {
-  return Math.floor(100 + Math.random() * 899900);
+let routeSeedSeq = mulberry32(0x5a17d351);
+
+export function rollRouteSeed(explicitSeed?: number): number {
+  if (explicitSeed !== undefined) {
+    routeSeedSeq = mulberry32(explicitSeed ^ 0x5a17d351);
+  }
+  return Math.floor(100 + routeSeedSeq() * 899900);
 }
 
 export function describeRouteVariant(variantSeed?: number): RouteVariantInfo {
@@ -525,10 +522,24 @@ export function buildTrack(
     const sm = samples[idx % sampleCount];
     const side = k % 2 === 0 ? -1 : 1;
     const offset = side * (6.2 + (k % 3) * 1.2);
+    const hx = sm.x + sm.nx * offset;
+    const hz = sm.z + sm.nz * offset;
+    if (shortcut) {
+      let blocksShortcut = false;
+      for (let i = 0; i < shortcut.samples.length; i++) {
+        const dx = hx - shortcut.samples[i].x;
+        const dz = hz - shortcut.samples[i].z;
+        if (dx * dx + dz * dz < 4.8 * 4.8) {
+          blocksShortcut = true;
+          break;
+        }
+      }
+      if (blocksShortcut) return;
+    }
     obstacles.push({
       id: obsId++,
-      x: sm.x + sm.nx * offset,
-      z: sm.z + sm.nz * offset,
+      x: hx,
+      z: hz,
       radius: 1.9,
       height: 2.4 + (k % 2) * 0.85,
       kind: k % 2 === 0 ? 'cone' : 'box',
@@ -819,6 +830,8 @@ export function findNearestTrackPoint(
 
 export interface NearestShortcutPoint {
   onShortcut: boolean;
+  index: number;
+  scS: number;
   mainS: number;
   x: number;
   z: number;
@@ -858,6 +871,8 @@ export function findNearestShortcutPoint(
 
   return {
     onShortcut: Math.abs(lateral) <= maxCorridor && bestDistSq <= (maxCorridor + 6) * (maxCorridor + 6),
+    index: bestIdx,
+    scS: sm.s,
     mainS: sm.mainS,
     x: sm.x,
     z: sm.z,

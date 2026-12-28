@@ -41,9 +41,9 @@ function createGantryBannerTexture(cfg: MapConfig): THREE.CanvasTexture {
   ctx.fillStyle = '#e2e6ef';
   ctx.fillText('SALMON DRIFT', 512, 80);
 
-  ctx.font = '700 30px "Barlow Condensed", Arial, sans-serif';
+  ctx.font = '700 28px "Barlow Condensed", Arial, sans-serif';
   ctx.fillStyle = '#ff9c3a';
-  ctx.fillText(`${cfg.name}  ·  ${cfg.subtitle.toUpperCase()}`, 512, 136);
+  ctx.fillText(`${cfg.name}  ·  ${cfg.subtitle.toUpperCase()}`, 512, 136, 800);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -331,12 +331,29 @@ export function buildRealisticFoliageAndScrub(
   const frondGeo = createArchedFrondGeometry();
   const saguaroTrunkGeo = createRibbedCactusBodyGeo(0.36, 3.85, 14);
 
+  const pineMaps = new Set([
+    'alpine-circuit',
+    'emerald-valley',
+    'cloudpeak-pass',
+    'redwood-canopy',
+    'frostveil-tundra',
+    'verdant-wasteland',
+    'golden-farmland',
+    'willow-countryside',
+  ]);
+  const frostedPineMaps = new Set(['alpine-circuit', 'frostveil-tundra']);
+  const palmMaps = new Set(['obsidian-coast', 'neon-district', 'jade-harbor', 'pacific-highway']);
+
   for (const p of track.props) {
     let obj: THREE.Group;
-    if (cfg.id === 'alpine-circuit' || cfg.id === 'emerald-valley') {
-      obj = buildAlpinePineTree(trunkMat, pineMat, cfg.id === 'emerald-valley' ? pineMat : frostMat, p.variant, !isSoftwareGl);
+    if (pineMaps.has(cfg.id)) {
+      const capMat = frostedPineMaps.has(cfg.id) ? frostMat : pineMat;
+      obj = buildAlpinePineTree(trunkMat, pineMat, capMat, p.variant, !isSoftwareGl);
+      if (cfg.id === 'redwood-canopy') {
+        obj.scale.set(p.scale * 1.35, p.scale * 1.85, p.scale * 1.35);
+      }
     } else {
-      const usePalm = cfg.id === 'obsidian-coast' || cfg.id === 'neon-district' || cfg.id === 'jade-harbor'
+      const usePalm = palmMaps.has(cfg.id)
         ? (p.variant !== 0 || p.kind === 'palm')
         : p.kind === 'palm';
       obj = usePalm
@@ -345,7 +362,9 @@ export function buildRealisticFoliageAndScrub(
     }
     obj.position.set(p.x, -0.05, p.z);
     obj.rotation.y = p.rotation;
-    obj.scale.setScalar(p.scale);
+    if (cfg.id !== 'redwood-canopy') {
+      obj.scale.setScalar(p.scale);
+    }
     worldGroup.add(obj);
   }
 
@@ -358,26 +377,40 @@ export function buildRealisticFoliageAndScrub(
 
   const sageMat = new THREE.MeshStandardMaterial({
     color:
-      cfg.id === 'alpine-circuit'
+      cfg.id === 'alpine-circuit' || cfg.id === 'frostveil-tundra'
         ? 0x7c8d9e
         : cfg.id === 'neon-district'
         ? 0x28434a
-        : cfg.id === 'emerald-valley'
+        : cfg.id === 'emerald-valley' || cfg.id === 'willow-countryside'
         ? 0x2e6f3b
-        : cfg.id === 'jade-harbor'
+        : cfg.id === 'redwood-canopy'
+        ? 0x1e4d28
+        : cfg.id === 'verdant-wasteland'
+        ? 0x3b5832
+        : cfg.id === 'golden-farmland'
+        ? 0x8b7e34
+        : cfg.id === 'jade-harbor' || cfg.id === 'pacific-highway'
         ? 0x2d6e5a
-        : cfg.id === 'amber-mesa'
-        ? 0x7a5b32
+        : cfg.id === 'amber-mesa' || cfg.id === 'vermilion-gorge'
+        ? 0x7a5230
+        : cfg.id === 'iron-foundry'
+        ? 0x454a46
         : cfg.id === 'obsidian-coast'
         ? 0x3b5944
-        : cfg.id === 'golden-dunes'
+        : cfg.id === 'golden-dunes' || cfg.id === 'kalahari-desert'
         ? 0x9b8c4e
         : 0x6b7048,
     roughness: 0.92,
     metalness: 0.0,
   });
   const reedMat = new THREE.MeshStandardMaterial({
-    color: cfg.id === 'alpine-circuit' ? 0x6e8592 : cfg.id === 'emerald-valley' ? 0x357a38 : 0x4b7f36,
+    color: frostedPineMaps.has(cfg.id)
+      ? 0x6e8592
+      : cfg.id === 'emerald-valley' || cfg.id === 'willow-countryside' || cfg.id === 'redwood-canopy'
+      ? 0x357a38
+      : cfg.id === 'golden-farmland'
+      ? 0x9c8b38
+      : 0x4b7f36,
     roughness: 0.8,
   });
 
@@ -870,6 +903,187 @@ export function buildMapLandmarks(
       hg.add(base, shaft, band, lantern, dome);
       worldGroup.add(hg);
     }
+  } else if (cfg.landmarkStyle === 'desert') {
+    const sandRockMat = new THREE.MeshStandardMaterial({ color: 0xc28a52, roughness: 0.92 });
+    const shadeMat = new THREE.MeshStandardMaterial({ color: 0x8a5b32, roughness: 0.86 });
+    const spots: Array<[number, number, number]> = [[120, -90, 26], [245, -135, 34], [210, 95, 22], [-48, -110, 28]];
+    for (const [x, z, h] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 14) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.5, z);
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 8.5, h, 8), sandRockMat);
+      spire.position.y = h * 0.5;
+      const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 11.2, h * 0.42, 7), shadeMat);
+      shoulder.position.set(5.5, h * 0.21, 3.2);
+      g.add(spire, shoulder);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'wasteland') {
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x5c6658, roughness: 0.94 });
+    const mossMat = new THREE.MeshStandardMaterial({ color: 0x3f6132, roughness: 0.9 });
+    const spots: Array<[number, number, number]> = [[110, -70, 24], [208, 72, 28], [-55, -85, 22]];
+    for (const [x, z, h] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 14) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.4, z);
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 9.2, h, 14), concreteMat);
+      tower.position.y = h * 0.5;
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(7.0, 6.8, 3.2, 14), mossMat);
+      collar.position.y = h - 1.2;
+      g.add(tower, collar);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'farmland') {
+    const barnMat = new THREE.MeshStandardMaterial({ color: 0xa43428, roughness: 0.8 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x423a36, roughness: 0.86 });
+    const siloMat = new THREE.MeshStandardMaterial({ color: 0xbec6cc, metalness: 0.65, roughness: 0.36 });
+    const spots: Array<[number, number]> = [[142, -96], [190, 96], [-56, -78]];
+    for (const [x, z] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 14) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.2, z);
+      const barn = new THREE.Mesh(new THREE.BoxGeometry(16, 10, 24), barnMat);
+      barn.position.y = 5;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(14.5, 6.8, 4), roofMat);
+      roof.position.y = 13.4;
+      roof.rotation.y = Math.PI / 4;
+      roof.scale.set(0.95, 1, 1.38);
+      const silo = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 3.8, 22, 12), siloMat);
+      silo.position.set(11.5, 11, -5);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(3.8, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), siloMat);
+      dome.position.set(11.5, 22, -5);
+      g.add(barn, roof, silo, dome);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'mountain') {
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x6c7580, roughness: 0.82 });
+    const domeMat = new THREE.MeshStandardMaterial({ color: 0xdfe6ee, roughness: 0.42, metalness: 0.25 });
+    const beaconMat = new THREE.MeshStandardMaterial({ color: 0xffd080, emissive: 0xff9a2e, emissiveIntensity: 2.0 });
+    beaconMats.push(beaconMat);
+    const spots: Array<[number, number, number]> = [[96, -112, 26], [238, -28, 32], [176, 124, 24]];
+    for (const [x, z, h] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 14) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.3, z);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 7.8, h, 8), stoneMat);
+      base.position.y = h * 0.5;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(5.4, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), domeMat);
+      dome.position.y = h;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 14, 6), stoneMat);
+      mast.position.set(0, h + 10, 0);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.75, 8, 6), beaconMat);
+      lamp.position.set(0, h + 17.2, 0);
+      g.add(base, dome, mast, lamp);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'highway') {
+    const pylonMat = new THREE.MeshStandardMaterial({ color: 0xd8dee4, roughness: 0.55, metalness: 0.2 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xc24838, roughness: 0.55 });
+    const spots: Array<[number, number, number]> = [[-60, -108, 32], [190, -148, 38], [218, 92, 30]];
+    for (const [x, z, h] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 14) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.4, z);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 4.2, h, 10), pylonMat);
+      shaft.position.y = h * 0.5;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(3.2, 4.2, 10), redMat);
+      cap.position.y = h + 2.1;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.4, h * 0.16, 10), redMat);
+      band.position.y = h * 0.62;
+      g.add(shaft, band, cap);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'redwood') {
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0x4f3022, roughness: 0.96 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1e4d2d, roughness: 0.9 });
+    const spots: Array<[number, number, number]> = [[98, -110, 56], [134, 88, 62], [228, -56, 52], [-48, -94, 58]];
+    for (const [x, z, h] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 12) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.6, z);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 4.8, h, 10), barkMat);
+      trunk.position.y = h * 0.5;
+      const crown1 = new THREE.Mesh(new THREE.ConeGeometry(11, 20, 9), canopyMat);
+      crown1.position.y = h * 0.72;
+      const crown2 = new THREE.Mesh(new THREE.ConeGeometry(8.5, 18, 9), canopyMat);
+      crown2.position.y = h * 0.92;
+      g.add(trunk, crown1, crown2);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'gorge') {
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x9c462e, roughness: 0.92 });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xbd603e, roughness: 0.88 });
+    const spots: Array<[number, number, number]> = [[116, -98, 42], [202, 76, 38], [-58, -120, 44]];
+    for (const [x, z, h] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 14) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.6, z);
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 8.8, h, 7), rockMat);
+      pillar.position.y = h * 0.5;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 4.5, 4.5, 7), capMat);
+      cap.position.y = h + 1.5;
+      g.add(pillar, cap);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'tundra') {
+    const iceMat = new THREE.MeshPhysicalMaterial({ color: 0x9bd6f4, roughness: 0.16, metalness: 0.1, transmission: 0.0 });
+    const domeMat = new THREE.MeshStandardMaterial({ color: 0xe6edf5, roughness: 0.5 });
+    const beaconMat = new THREE.MeshStandardMaterial({ color: 0x80ecff, emissive: 0x22c8ff, emissiveIntensity: 2.2 });
+    beaconMats.push(beaconMat);
+    const spots: Array<[number, number, number]> = [[140, -104, 34], [242, 72, 28], [-54, -84, 30]];
+    for (const [x, z, h] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 14) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.4, z);
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(7.2, h, 6), iceMat);
+      spire.position.y = h * 0.5;
+      const pod = new THREE.Mesh(new THREE.SphereGeometry(5.5, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), domeMat);
+      pod.position.set(10, 0, 4);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 6), beaconMat);
+      lamp.position.set(10, 6.2, 4);
+      g.add(spire, pod, lamp);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'industrial') {
+    const stackMat = new THREE.MeshStandardMaterial({ color: 0x52565c, roughness: 0.85, metalness: 0.3 });
+    const hazardMat = new THREE.MeshStandardMaterial({ color: 0xd96b27, roughness: 0.62 });
+    const hangarMat = new THREE.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.72, metalness: 0.45 });
+    const spots: Array<[number, number]> = [[120, -102], [116, 86], [-52, -92]];
+    for (const [x, z] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 14) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.2, z);
+      const hangar = new THREE.Mesh(new THREE.BoxGeometry(22, 12, 16), hangarMat);
+      hangar.position.y = 6;
+      const s1 = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.8, 36, 10), stackMat);
+      s1.position.set(-7, 18, -10);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.2, 3.8, 10), hazardMat);
+      band.position.set(-7, 30, -10);
+      const s2 = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.6, 30, 10), stackMat);
+      s2.position.set(3, 15, -10);
+      g.add(hangar, s1, band, s2);
+      worldGroup.add(g);
+    }
+  } else if (cfg.landmarkStyle === 'rural') {
+    const plasterMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.86 });
+    const thatchMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3c, roughness: 0.92 });
+    const spots: Array<[number, number]> = [[124, -84], [192, 84], [-48, -76]];
+    for (const [x, z] of spots) {
+      if (nearestTrackDist(track, x, z) < track.roadHalfWidth + 12) continue;
+      const g = new THREE.Group();
+      g.position.set(x, -0.2, z);
+      const mill = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4.6, 20, 10), plasterMat);
+      mill.position.y = 10;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(3.4, 4.6, 10), thatchMat);
+      cap.position.y = 22.3;
+      const cottage = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 8), plasterMat);
+      cottage.position.set(9.5, 3, 2);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(7.8, 4.2, 4), thatchMat);
+      roof.position.set(9.5, 8.1, 2);
+      roof.rotation.y = Math.PI / 4;
+      g.add(mill, cap, cottage, roof);
+      worldGroup.add(g);
+    }
   }
 
   return beaconMats;
@@ -885,32 +1099,7 @@ export function buildMotorsportGantry(
   g.position.set(finish.x, 0, finish.z);
   g.rotation.y = Math.atan2(-finish.tx, -finish.tz);
 
-  const tileSize = 1.45;
-  const cols = Math.floor((rw * 2) / tileSize);
-  const blackTile = new THREE.MeshStandardMaterial({ color: 0x16181f, roughness: 0.56 });
-  const whiteTile = new THREE.MeshStandardMaterial({ color: 0xcfcfd4, roughness: 0.56 });
-  const tileGeo = new THREE.BoxGeometry(tileSize, 0.03, tileSize);
-  const totalTiles = cols * 2;
-  const whiteInst = new THREE.InstancedMesh(tileGeo, whiteTile, totalTiles);
-  const blackInst = new THREE.InstancedMesh(tileGeo, blackTile, totalTiles);
-  const dummy = new THREE.Object3D();
-  let wi = 0;
-  let bi = 0;
-  for (let row = 0; row < 2; row++) {
-    for (let col = 0; col < cols; col++) {
-      dummy.position.set(-rw + tileSize * (col + 0.5) + 0.55, 0.068, (row - 0.5) * tileSize);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      if ((row + col) % 2 === 0) whiteInst.setMatrixAt(wi++, dummy.matrix);
-      else blackInst.setMatrixAt(bi++, dummy.matrix);
-    }
-  }
-  whiteInst.count = wi;
-  blackInst.count = bi;
-  whiteInst.computeBoundingSphere();
-  blackInst.computeBoundingSphere();
-  g.add(whiteInst, blackInst);
+  // Flush checkered start/finish line is rendered directly on the asphalt in roadSurface.ts at s=28.
 
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x242a36, metalness: 0.88, roughness: 0.28 });
   const concreteMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.88 });
@@ -924,6 +1113,7 @@ export function buildMotorsportGantry(
   const hBarInst = new THREE.InstancedMesh(hBarGeo, steelMat, 20);
   const strutInst = new THREE.InstancedMesh(strutGeo, steelMat, 20);
   legInst.castShadow = !isSoftwareGl;
+  const dummy = new THREE.Object3D();
   let li = 0;
   let hi = 0;
   let si = 0;
@@ -979,8 +1169,11 @@ export function buildMotorsportGantry(
   const bannerTex = createGantryBannerTexture(track.mapConfig);
   const bannerMat = new THREE.MeshStandardMaterial({
     map: bannerTex,
+    emissiveMap: bannerTex,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.52,
     roughness: 0.42,
-    metalness: 0.15,
+    metalness: 0.12,
   });
   const bannerBox = new THREE.Mesh(
     new THREE.BoxGeometry(rw * 2 + 2.4, 2.15, 0.96),
@@ -1023,28 +1216,6 @@ export function buildMotorsportGantry(
   return g;
 }
 
-function createChevronTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#181c24';
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = '#ffaa00';
-  ctx.beginPath();
-  ctx.moveTo(22, 10);
-  ctx.lineTo(74, 10);
-  ctx.lineTo(116, 64);
-  ctx.lineTo(74, 118);
-  ctx.lineTo(22, 118);
-  ctx.lineTo(64, 64);
-  ctx.closePath();
-  ctx.fill();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 function createSectorBannerTexture(label: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -1085,12 +1256,6 @@ export function buildRoadsideMotorsportProps(
   const dummy = new THREE.Object3D();
 
   const postMat = new THREE.MeshStandardMaterial({ color: 0x3b4354, metalness: 0.72, roughness: 0.42 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.9, metalness: 0.04 });
-  const chevronMat = new THREE.MeshStandardMaterial({
-    map: createChevronTexture(),
-    roughness: 0.45,
-    metalness: 0.1,
-  });
   const bollardGlowMat = new THREE.MeshStandardMaterial({
     color: 0xffaa00,
     emissive: 0xff6200,
@@ -1099,120 +1264,25 @@ export function buildRoadsideMotorsportProps(
   });
   extraBeacons.push(bollardGlowMat);
 
-  const chevronPositions: Array<{ x: number; z: number; yaw: number }> = [];
-  const tireStackPositions: Array<{ x: number; z: number; yaw: number }> = [];
-  const fencePostPositions: Array<{ x: number; z: number; yaw: number }> = [];
   const bollardPositions: Array<{ x: number; z: number }> = [];
 
-  for (let i = 0; i < n; i += 3) {
+  for (let i = 0; i < n; i += 4) {
     const prev = track.samples[(i - 2 + n) % n];
     const sm = track.samples[i];
     const next = track.samples[(i + 2) % n];
     const cross = prev.tx * next.tz - prev.tz * next.tx; // turn sign + sharpness
     const curv = Math.abs(cross);
-    const yaw = Math.atan2(-sm.tx, -sm.tz);
 
-    if (curv > 0.065) {
+    if (curv > 0.085) {
       const outerSide = cross > 0 ? 1 : -1;
-      // Place striped chevron boards & stacked tire barriers outside sharp bends
-      if (i % 6 === 0) {
-        chevronPositions.push({
-          x: sm.x + sm.nx * outerSide * (rw + 2.45),
-          z: sm.z + sm.nz * outerSide * (rw + 2.45),
-          yaw: yaw + (outerSide > 0 ? Math.PI * 0.12 : -Math.PI * 0.12),
-        });
-      }
-      tireStackPositions.push({
-        x: sm.x + sm.nx * outerSide * (rw + 1.75),
-        z: sm.z + sm.nz * outerSide * (rw + 1.75),
-        yaw,
-      });
       bollardPositions.push({
         x: sm.x - sm.nx * outerSide * (rw + 1.35),
         z: sm.z - sm.nz * outerSide * (rw + 1.35),
       });
-    } else if (i % 9 === 0) {
-      // Catch-fence posts flanking straights
-      for (const side of [-1, 1]) {
-        fencePostPositions.push({
-          x: sm.x + sm.nx * side * (rw + 2.85),
-          z: sm.z + sm.nz * side * (rw + 2.85),
-          yaw,
-        });
-      }
     }
   }
 
-  // Emit corner chevron boards + posts
-  if (chevronPositions.length > 0) {
-    const chGeo = new THREE.BoxGeometry(1.5, 1.3, 0.14);
-    const pGeo = new THREE.CylinderGeometry(0.08, 0.09, 2.2, 6);
-    const chInst = new THREE.InstancedMesh(chGeo, chevronMat, chevronPositions.length);
-    const pInst = new THREE.InstancedMesh(pGeo, postMat, chevronPositions.length);
-    chevronPositions.forEach((cp, idx) => {
-      dummy.position.set(cp.x, 1.8, cp.z);
-      dummy.rotation.set(0, cp.yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      chInst.setMatrixAt(idx, dummy.matrix);
-
-      dummy.position.set(cp.x, 1.0, cp.z);
-      dummy.updateMatrix();
-      pInst.setMatrixAt(idx, dummy.matrix);
-    });
-    chInst.computeBoundingSphere();
-    pInst.computeBoundingSphere();
-    worldGroup.add(chInst, pInst);
-  }
-
-  // Emit stacked rubber tire impact barriers (2-high stacks)
-  if (tireStackPositions.length > 0) {
-    const tireGeo = new THREE.CylinderGeometry(0.56, 0.56, 0.44, 12);
-    const tInst = new THREE.InstancedMesh(tireGeo, tireMat, tireStackPositions.length * 2);
-    tInst.receiveShadow = true;
-    tInst.castShadow = !isSoftwareGl;
-    let ti = 0;
-    for (const tp of tireStackPositions) {
-      for (const layer of [0, 1]) {
-        dummy.position.set(tp.x, 0.22 + layer * 0.46, tp.z);
-        dummy.rotation.set(0, tp.yaw + layer * 0.4, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        tInst.setMatrixAt(ti++, dummy.matrix);
-      }
-    }
-    tInst.count = ti;
-    tInst.computeBoundingSphere();
-    worldGroup.add(tInst);
-  }
-
-  // Emit catch-fence steel posts & horizontal guardrail bars along straights
-  if (fencePostPositions.length > 0) {
-    const fPostGeo = new THREE.BoxGeometry(0.14, 2.35, 0.14);
-    const fRailGeo = new THREE.BoxGeometry(0.12, 0.34, 4.4);
-    const fPostInst = new THREE.InstancedMesh(fPostGeo, postMat, fencePostPositions.length);
-    const fRailInst = new THREE.InstancedMesh(
-      fRailGeo,
-      new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.78, roughness: 0.36 }),
-      fencePostPositions.length,
-    );
-    fencePostPositions.forEach((fp, idx) => {
-      dummy.position.set(fp.x, 1.12, fp.z);
-      dummy.rotation.set(0, fp.yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      fPostInst.setMatrixAt(idx, dummy.matrix);
-
-      dummy.position.set(fp.x, 0.72, fp.z);
-      dummy.updateMatrix();
-      fRailInst.setMatrixAt(idx, dummy.matrix);
-    });
-    fPostInst.computeBoundingSphere();
-    fRailInst.computeBoundingSphere();
-    worldGroup.add(fPostInst, fRailInst);
-  }
-
-  // Emit emissive LED apex flare bollards
+  // Emit emissive LED apex flare bollards along inner apexes
   if (bollardPositions.length > 0) {
     const bStemGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.9, 8);
     const bTipGeo = new THREE.SphereGeometry(0.16, 8, 6);
@@ -1261,7 +1331,7 @@ export function buildRoadsideMotorsportProps(
     }
   }
 
-  // Mid-circuit overhead Sector 2 timing arch
+  // Halfway overhead timing gantry
   const mid = sampleTrackAt(track, track.totalLength * 0.5);
   const arch = new THREE.Group();
   arch.position.set(mid.x, 0, mid.z);
@@ -1274,7 +1344,7 @@ export function buildRoadsideMotorsportProps(
     arch.add(leg);
   }
   const sBannerMat = new THREE.MeshStandardMaterial({
-    map: createSectorBannerTexture(`SECTOR 02  ·  ${track.mapConfig.name}`),
+    map: createSectorBannerTexture(`HALFWAY  ·  ${track.mapConfig.name}`),
     roughness: 0.42,
   });
   const beam = new THREE.Mesh(

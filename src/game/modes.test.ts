@@ -183,3 +183,16 @@ test('drift challenge builds multiplier, banks score cleanly, and drops unbanked
   assert.equal(ms.activeDriftPoints, 0);
   assert.equal(ms.driftScore, scoreBeforeCrash);
 });
+
+test('championship and sprint-race modes expose proper defaults and target times', async () => {
+  const { CHAMPIONSHIP_POINTS, RACE_MODES } = await import('./modes/modeManager');
+  assert.deepEqual(CHAMPIONSHIP_POINTS, [25, 18, 15, 12, 10, 8]);
+  assert.ok(RACE_MODES.some((m) => m.id === 'championship'));
+  assert.ok(RACE_MODES.some((m) => m.id === 'sprint-race'));
+
+  const sprint = createInitialModeState('sprint-race', 1, 'pro');
+  assert.ok(sprint.sprintTargetSeconds !== null && sprint.sprintTargetSeconds > 20);
+  const champ = createInitialModeState('championship', 2, 'ace');
+  assert.equal(champ.mode, 'championship');
+});
+

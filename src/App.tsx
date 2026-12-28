@@ -13,13 +13,14 @@ import { ReplayPhotoControls } from './components/ReplayPhotoControls';
 import { ResultsModal } from './components/ResultsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
-import { CarId, getCarSpec, RimFinishId } from './game/cars';
+import { CarId, createDefaultVisualConfig, getCarSpec, RimFinishId } from './game/cars';
 import { DesertRaceEngine, FinishSummary, HudLiveSnapshot, MinimapTrackData } from './game/desertScene';
 import { formatPrecisionTime, formatTime } from './game/formatters';
 import { getMapConfig, MapId } from './game/maps';
-import { getModeDefinition } from './game/modes/modeManager';
+import { CHAMPIONSHIP_POINTS, getModeDefinition } from './game/modes/modeManager';
 import {
   applyRaceResultToSave,
+  DRIVER_TITLES,
   purchaseCarUnlock,
   purchaseUpgrade,
   RacePayoutSummary,
@@ -29,16 +30,59 @@ import { loadCareerSave, resetCareerData, saveCareerData } from './game/storage/
 import { loadLocalPreferences, saveLocalPreferences } from './game/storage/localSettings';
 import { createDefaultSaveData, exportSaveJson, importSaveJson, SaveDataV2 } from './game/storage/saveSchema';
 import {
+  CarVisualConfig,
+  ChampionshipSession,
+  ChaseCameraPreset,
   DifficultyLevel,
+  ExhaustStyle,
   GarageCameraPreset,
   LiveryPattern,
   LocalPreferences,
+  PaintFinish,
   RaceMode,
   SpoilerStyle,
   TimeOfDay,
   UpgradeKey,
   WeatherType,
+  WheelStyle,
+  WindowTint,
 } from './game/types';
+
+const CAMERA_LABELS: Record<ChaseCameraPreset, string> = {
+  chase: 'Chase',
+  far: 'Far',
+  hood: 'Hood',
+  cockpit: 'Cockpit',
+  bumper: 'Bumper',
+  cinematic: 'Cinema',
+};
+
+const CHAMPIONSHIP_ROUNDS: MapId[] = [
+  'kalahari-desert',
+  'cloudpeak-pass',
+  'pacific-highway',
+  'frostveil-tundra',
+];
+
+function createChampionshipSession(startMap: MapId): ChampionshipSession {
+  const mapIds: MapId[] = [
+    startMap,
+    ...CHAMPIONSHIP_ROUNDS.filter((m) => m !== startMap),
+  ].slice(0, 4);
+  return {
+    active: true,
+    mapIds,
+    roundIndex: 0,
+    standings: [
+      { id: 'player', name: 'You', isPlayer: true, points: 0, wins: 0, lastPlace: 1 },
+      { id: 'ai-1', name: 'Strada', isPlayer: false, points: 0, wins: 0, lastPlace: 2 },
+      { id: 'ai-2', name: 'Phantom', isPlayer: false, points: 0, wins: 0, lastPlace: 3 },
+      { id: 'ai-3', name: 'Kestrel', isPlayer: false, points: 0, wins: 0, lastPlace: 4 },
+      { id: 'ai-4', name: 'Valkyrie', isPlayer: false, points: 0, wins: 0, lastPlace: 5 },
+      { id: 'ai-5', name: 'Viper', isPlayer: false, points: 0, wins: 0, lastPlace: 6 },
+    ],
+  };
+}
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -69,6 +113,21 @@ export default function App() {
   const minimapRef = useRef<MinimapHandle | null>(null);
   const perfTextRef = useRef<HTMLDivElement | null>(null);
   const shiftLedRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const telemetryAvgRef = useRef<HTMLSpanElement | null>(null);
+  const telemetryDriftRef = useRef<HTMLSpanElement | null>(null);
+  const telemetryBoostRef = useRef<HTMLSpanElement | null>(null);
+  const cameraLabelRef = useRef<HTMLSpanElement | null>(null);
+  const hudCacheRef = useRef<{
+    pos: string;
+    lap: string;
+    mph: string;
+    gear: string;
+    cam: string;
+    avg: string;
+    driftPeak: string;
+    boostTime: string;
+    boostColor: string;
+  }>({ pos: '', lap: '', mph: '', gear: '', cam: '', avg: '', driftPeak: '', boostTime: '', boostColor: '' });
 
   const [prefs, setPrefs] = useState<LocalPreferences>(() => loadLocalPreferences());
   const [saveData, setSaveData] = useState<SaveDataV2>(() => createDefaultSaveData());
@@ -90,19 +149,40 @@ export default function App() {
   const [routeVariantLabel, setRouteVariantLabel] = useState<string>('CLASSIC');
   const [selectedCarId, setSelectedCarId] = useState<CarId>('apex');
   const [selectedColor, setSelectedColor] = useState<number>(getCarSpec('apex').defaultColor);
+  const [selectedPaintFinish, setSelectedPaintFinish] = useState<PaintFinish>(
+    createDefaultVisualConfig('apex').paintFinish,
+  );
   const [selectedRimFinish, setSelectedRimFinish] = useState<RimFinishId>('silver');
+  const [selectedWheelStyle, setSelectedWheelStyle] = useState<WheelStyle>(
+    createDefaultVisualConfig('apex').wheelStyle,
+  );
   const [selectedSpoilerStyle, setSelectedSpoilerStyle] = useState<SpoilerStyle>('gt');
   const [selectedLiveryPattern, setSelectedLiveryPattern] = useState<LiveryPattern>('clean');
   const [selectedUnderglowColor, setSelectedUnderglowColor] = useState<number | null>(null);
+  const [selectedWindowTint, setSelectedWindowTint] = useState<WindowTint>(
+    createDefaultVisualConfig('apex').windowTint,
+  );
+  const [selectedCaliperColor, setSelectedCaliperColor] = useState<number>(
+    createDefaultVisualConfig('apex').caliperColor,
+  );
+  const [selectedExhaustStyle, setSelectedExhaustStyle] = useState<ExhaustStyle>(
+    createDefaultVisualConfig('apex').exhaustStyle,
+  );
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
   const [lastRewards, setLastRewards] = useState<RacePayoutSummary | null>(null);
+  const [championship, setChampionship] = useState<ChampionshipSession | null>(null);
 
   const activeMapIdRef = useRef<MapId>(selectedMapId);
   const activeDiffRef = useRef<DifficultyLevel>(selectedDifficulty);
+  const champRef = useRef<ChampionshipSession | null>(null);
 
   useEffect(() => {
     saveRef.current = saveData;
   }, [saveData]);
+
+  useEffect(() => {
+    champRef.current = championship;
+  }, [championship]);
 
   useEffect(() => {
     prefsRef.current = prefs;
@@ -110,11 +190,20 @@ export default function App() {
     engineRef.current?.setAudioSettings(prefs.audio);
     engineRef.current?.setDrivingAssists(prefs.assists);
     engineRef.current?.setChaseCameraPreset(prefs.ui.cameraPreset);
+    engineRef.current?.setCameraSettings({
+      fov: prefs.ui.cameraFov,
+      shake: prefs.ui.cameraShake,
+      smoothness: prefs.ui.cameraSmoothness,
+    });
+    engineRef.current?.setKeyBindings(prefs.keyBindings);
     engineRef.current?.setLaunchOptions({ difficulty: prefs.difficulty });
     setSelectedDifficulty(prefs.difficulty);
     setMuted(prefs.audio.muted);
     if (unitLabelRef.current) {
       unitLabelRef.current.textContent = prefs.ui.unitSystem === 'kmh' ? 'KM/H' : 'MPH';
+    }
+    if (cameraLabelRef.current) {
+      cameraLabelRef.current.textContent = CAMERA_LABELS[prefs.ui.cameraPreset] ?? 'Chase';
     }
   }, [prefs]);
 
@@ -130,6 +219,8 @@ export default function App() {
 
   const activeSpec = getCarSpec(selectedCarId);
   const activeMap = getMapConfig(selectedMapId);
+  const activeDriverTitle =
+    DRIVER_TITLES.find((t) => t.id === saveData.selectedTitleId)?.label ?? 'Paddock Newcomer';
 
   useEffect(() => {
     let alive = true;
@@ -142,15 +233,25 @@ export default function App() {
       const carCfg = save.carConfigs[save.selectedCarId];
       if (carCfg) {
         setSelectedColor(carCfg.visual.paintColor);
+        setSelectedPaintFinish(carCfg.visual.paintFinish);
         setSelectedRimFinish(carCfg.visual.rimFinish);
+        setSelectedWheelStyle(carCfg.visual.wheelStyle);
         setSelectedSpoilerStyle(carCfg.visual.spoilerStyle);
         setSelectedLiveryPattern(carCfg.visual.liveryPattern);
         setSelectedUnderglowColor(carCfg.visual.underglowColor);
+        setSelectedWindowTint(carCfg.visual.windowTint);
+        setSelectedCaliperColor(carCfg.visual.caliperColor);
+        setSelectedExhaustStyle(carCfg.visual.exhaustStyle);
         engineRef.current?.selectCar(save.selectedCarId, carCfg.visual.paintColor);
+        engineRef.current?.setPaintFinish(carCfg.visual.paintFinish);
         engineRef.current?.setRimFinish(carCfg.visual.rimFinish);
+        engineRef.current?.setWheelStyle(carCfg.visual.wheelStyle);
         engineRef.current?.setSpoilerStyle(carCfg.visual.spoilerStyle);
         engineRef.current?.setLiveryPattern(carCfg.visual.liveryPattern);
         engineRef.current?.setUnderglowColor(carCfg.visual.underglowColor);
+        engineRef.current?.setWindowTint(carCfg.visual.windowTint);
+        engineRef.current?.setCaliperColor(carCfg.visual.caliperColor);
+        engineRef.current?.setExhaustStyle(carCfg.visual.exhaustStyle);
         engineRef.current?.setPlayerUpgrades(carCfg.upgrades);
       }
       engineRef.current?.setMap(save.selectedMapId);
@@ -178,6 +279,32 @@ export default function App() {
           setPhase(nextPhase);
           if (summary) {
             setFinishSummary(summary);
+            let championshipWon = false;
+            if (summary.mode === 'championship' && champRef.current?.active) {
+              const prevC = champRef.current;
+              const isFinalRound = prevC.roundIndex >= prevC.mapIds.length - 1;
+              // Allocate F1-style points with player at actual position and rivals distributed smoothly
+              const availablePlaces = [1, 2, 3, 4, 5, 6].filter((p) => p !== summary.position);
+              const updatedStandings = prevC.standings
+                .map((st, idx) => {
+                  const place = st.isPlayer ? summary.position : availablePlaces[idx % availablePlaces.length];
+                  const pts = CHAMPIONSHIP_POINTS[Math.max(0, Math.min(CHAMPIONSHIP_POINTS.length - 1, place - 1))] ?? 0;
+                  return {
+                    ...st,
+                    points: st.points + pts,
+                    wins: st.wins + (place === 1 ? 1 : 0),
+                    lastPlace: place,
+                  };
+                })
+                .sort((a, b) => b.points - a.points || b.wins - a.wins);
+              if (isFinalRound && updatedStandings[0]?.isPlayer) {
+                championshipWon = true;
+              }
+              const nextChamp: ChampionshipSession = { ...prevC, standings: updatedStandings };
+              champRef.current = nextChamp;
+              setChampionship(nextChamp);
+            }
+
             const { nextSave, rewards } = applyRaceResultToSave(saveRef.current, {
               mapId: activeMapIdRef.current,
               mode: summary.mode,
@@ -195,6 +322,7 @@ export default function App() {
               blockadesShattered: summary.blockadesShattered,
               rocksShattered: summary.rocksShattered,
               cleanRace: summary.cleanRace,
+              championshipWon,
             });
             saveRef.current = nextSave;
             setSaveData(nextSave);
@@ -211,21 +339,28 @@ export default function App() {
         },
         onHudTick: (snap: HudLiveSnapshot) => {
           const ms = snap.modeStatus;
-          if (posValRef.current) {
-            posValRef.current.textContent =
-              ms.mode === 'time-trial'
-                ? ms.bestLapTime !== null
-                  ? formatPrecisionTime(ms.bestLapTime)
-                  : '--:--.--'
-                : ms.mode === 'drift-challenge'
-                ? ms.driftScore.toLocaleString()
-                : `${snap.position}/${snap.totalRacers}`;
+          const cache = hudCacheRef.current;
+          const posStr =
+            ms.mode === 'time-trial'
+              ? ms.bestLapTime !== null
+                ? formatPrecisionTime(ms.bestLapTime)
+                : '--:--.--'
+              : ms.mode === 'drift-challenge'
+              ? ms.driftScore.toLocaleString()
+              : `${snap.position}/${snap.totalRacers}`;
+          if (posValRef.current && cache.pos !== posStr) {
+            cache.pos = posStr;
+            posValRef.current.textContent = posStr;
           }
-          if (lapValRef.current) {
-            lapValRef.current.textContent =
-              ms.mode === 'elimination'
-                ? `LEFT ${ms.activeRacersCount}`
-                : `LAP ${ms.lap}/${ms.totalLaps}`;
+          const lapStr =
+            ms.mode === 'elimination'
+              ? `LEFT ${ms.activeRacersCount}`
+              : ms.mode === 'championship' && champRef.current?.active
+              ? `R${champRef.current.roundIndex + 1}/4 · L${ms.lap}/${ms.totalLaps}`
+              : `LAP ${ms.lap}/${ms.totalLaps}`;
+          if (lapValRef.current && cache.lap !== lapStr) {
+            cache.lap = lapStr;
+            lapValRef.current.textContent = lapStr;
           }
           if (modePrimaryRef.current && modeSecondaryRef.current) {
             if (ms.mode === 'checkpoint-challenge') {
@@ -234,7 +369,7 @@ export default function App() {
                 ms.checkpointTimer < 6 ? 'LOW TIME!' : `RACE ${formatTime(snap.elapsed)}`;
             } else if (ms.mode === 'elimination') {
               modePrimaryRef.current.textContent = `KO IN ${Math.max(0, ms.eliminationTimer).toFixed(1)}s`;
-              modeSecondaryRef.current.textContent = `${ms.activeRacersCount} DRIVERS ACTIVE`;
+              modeSecondaryRef.current.textContent = `${ms.activeRacersCount} DRIVERS`;
             } else if (ms.mode === 'drift-challenge') {
               modePrimaryRef.current.textContent =
                 ms.activeDriftPoints > 0
@@ -243,19 +378,59 @@ export default function App() {
               modeSecondaryRef.current.textContent = `TIME ${formatTime(snap.elapsed)}`;
             } else if (ms.mode === 'time-trial') {
               modePrimaryRef.current.textContent = `LAP ${formatPrecisionTime(ms.lapTime)}`;
-              modeSecondaryRef.current.textContent = ms.bestLapTime !== null ? 'GHOST ACTIVE' : 'SET BENCHMARK LAP';
+              modeSecondaryRef.current.textContent = ms.bestLapTime !== null ? 'GHOST ACTIVE' : 'SET BENCHMARK';
+            } else if (ms.mode === 'sprint-race') {
+              modePrimaryRef.current.textContent = formatTime(snap.elapsed);
+              modeSecondaryRef.current.textContent = `PAR ${formatTime(ms.sprintTargetSeconds ?? 58)}`;
             } else {
               modePrimaryRef.current.textContent = formatTime(snap.elapsed);
               modeSecondaryRef.current.textContent = '';
             }
           }
-          const displaySpeed =
-            prefsRef.current.ui.unitSystem === 'kmh' ? Math.round(snap.mph * 1.60934) : snap.mph;
-          if (mphValRef.current) mphValRef.current.textContent = String(displaySpeed);
-          if (unitLabelRef.current) {
-            unitLabelRef.current.textContent = prefsRef.current.ui.unitSystem === 'kmh' ? 'KM/H' : 'MPH';
+          const isKmh = prefsRef.current.ui.unitSystem === 'kmh';
+          const displaySpeed = isKmh ? Math.round(snap.mph * 1.60934) : snap.mph;
+          const mphStr = String(displaySpeed);
+          if (mphValRef.current && cache.mph !== mphStr) {
+            cache.mph = mphStr;
+            mphValRef.current.textContent = mphStr;
           }
-          if (gearValRef.current) gearValRef.current.textContent = String(snap.gear);
+          if (unitLabelRef.current) {
+            const unitTxt = isKmh ? 'KM/H' : 'MPH';
+            if (unitLabelRef.current.textContent !== unitTxt) unitLabelRef.current.textContent = unitTxt;
+          }
+          const gearStr = String(snap.gear);
+          if (gearValRef.current && cache.gear !== gearStr) {
+            cache.gear = gearStr;
+            gearValRef.current.textContent = gearStr;
+          }
+          if (cameraLabelRef.current) {
+            const camStr = CAMERA_LABELS[snap.cameraPreset] ?? 'Chase';
+            if (cache.cam !== camStr) {
+              cache.cam = camStr;
+              cameraLabelRef.current.textContent = camStr;
+            }
+          }
+          if (telemetryAvgRef.current) {
+            const avgVal = String(isKmh ? Math.round(snap.avgSpeedMph * 1.60934) : snap.avgSpeedMph);
+            if (cache.avg !== avgVal) {
+              cache.avg = avgVal;
+              telemetryAvgRef.current.textContent = avgVal;
+            }
+          }
+          if (telemetryDriftRef.current) {
+            const dpVal = String(snap.peakDriftDeg);
+            if (cache.driftPeak !== dpVal) {
+              cache.driftPeak = dpVal;
+              telemetryDriftRef.current.textContent = dpVal;
+            }
+          }
+          if (telemetryBoostRef.current) {
+            const btVal = snap.boostTimeSec.toFixed(1);
+            if (cache.boostTime !== btVal) {
+              cache.boostTime = btVal;
+              telemetryBoostRef.current.textContent = btVal;
+            }
+          }
 
           const speedRatio = Math.min(1.06, snap.mph / 185);
           const reactiveMix = Math.max(speedRatio, snap.rpmNorm * 0.78);
@@ -294,11 +469,15 @@ export default function App() {
 
           if (boostFillRef.current) {
             boostFillRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, snap.boostFuel / 100))})`;
-            boostFillRef.current.style.backgroundColor = snap.isBoosting
-              ? '#3ef8ff'
+            const nextColor = snap.isBoosting
+              ? '#38bdf8'
               : snap.boostLocked
-                ? '#a83c2c'
-                : '#ff6414';
+              ? '#9f1239'
+              : '#f59e0b';
+            if (cache.boostColor !== nextColor) {
+              cache.boostColor = nextColor;
+              boostFillRef.current.style.backgroundColor = nextColor;
+            }
           }
           if (progressFillRef.current) {
             progressFillRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, snap.progress))})`;
@@ -321,14 +500,17 @@ export default function App() {
             shortcutBadgeRef.current.style.visibility = sc ? 'visible' : 'hidden';
           }
           if (countdownOverlayRef.current && countdownTextRef.current) {
+            const hintEl = countdownTextRef.current.nextElementSibling as HTMLElement | null;
             if (snap.countdownRemaining > 0) {
               countdownOverlayRef.current.style.display = 'flex';
               countdownTextRef.current.textContent = String(Math.ceil(snap.countdownRemaining));
               countdownTextRef.current.style.color = '#ff6414';
+              if (hintEl) hintEl.style.display = '';
             } else if (snap.goBannerActive) {
               countdownOverlayRef.current.style.display = 'flex';
               countdownTextRef.current.textContent = 'GO!';
               countdownTextRef.current.style.color = '#3ef8ff';
+              if (hintEl) hintEl.style.display = 'none';
             } else {
               countdownOverlayRef.current.style.display = 'none';
             }
@@ -341,7 +523,11 @@ export default function App() {
             minimapRef.current?.drawRacers(snap.racerDots);
           }
           if (prefsRef.current.ui.showPerfOverlay && perfTextRef.current) {
-            perfTextRef.current.textContent = `${Math.round(snap.perf.fps)} FPS · ${snap.perf.frameTimeMs.toFixed(1)} ms · ${snap.perf.drawCalls} calls`;
+            const p = snap.perf;
+            perfTextRef.current.textContent =
+              `${Math.round(p.fps)} FPS · ${p.frameTimeMs.toFixed(1)} ms · ${p.drawCalls} calls · ${p.shadowUpdates} shd\n` +
+              `${p.triangles.toLocaleString()} tris · G ${p.geometryMb.toFixed(2)}MB · T ${p.textureMb.toFixed(1)}MB\n` +
+              `${p.activeInstances.toLocaleString()} inst · ${p.uniqueMaterials} mats · LOD ${p.lodSummary}`;
           }
         },
         onMuteChange: (nextMuted) => {
@@ -354,6 +540,13 @@ export default function App() {
             setTrackMinimapData(engineRef.current.getTrackMinimapData());
           }
         },
+        onCameraPresetChange: (preset) => {
+          setPrefs((prev) =>
+            prev.ui.cameraPreset === preset
+              ? prev
+              : { ...prev, ui: { ...prev.ui, cameraPreset: preset } },
+          );
+        },
       },
       autostart,
     );
@@ -362,13 +555,31 @@ export default function App() {
     engine.setLaunchOptions({ difficulty: prefsRef.current.difficulty });
     engine.setAudioSettings(prefsRef.current.audio);
     engine.setChaseCameraPreset(prefsRef.current.ui.cameraPreset);
+    engine.setCameraSettings({
+      fov: prefsRef.current.ui.cameraFov,
+      shake: prefsRef.current.ui.cameraShake,
+      smoothness: prefsRef.current.ui.cameraSmoothness,
+    });
+    engine.setKeyBindings(prefsRef.current.keyBindings);
 
     engineRef.current = engine;
     const initMinimap = engine.getTrackMinimapData();
     setTrackMinimapData(initMinimap);
     setRouteVariantLabel(initMinimap.routeVariantLabel ?? 'CLASSIC');
 
+    const handleDebugKey = (e: KeyboardEvent) => {
+      if (e.key === 'F3') {
+        e.preventDefault();
+        setPrefs((prev) => ({
+          ...prev,
+          ui: { ...prev.ui, showPerfOverlay: !prev.ui.showPerfOverlay },
+        }));
+      }
+    };
+    window.addEventListener('keydown', handleDebugKey);
+
     return () => {
+      window.removeEventListener('keydown', handleDebugKey);
       engine.dispose();
       engineRef.current = null;
     };
@@ -376,13 +587,7 @@ export default function App() {
 
   const persistCarVisual = (
     carId: CarId,
-    partial: Partial<{
-      paintColor: number;
-      rimFinish: RimFinishId;
-      spoilerStyle: SpoilerStyle;
-      liveryPattern: LiveryPattern;
-      underglowColor: number | null;
-    }>,
+    partial: Partial<CarVisualConfig>,
   ) => {
     const next = structuredClone(saveRef.current);
     if (next.unlockedCars.includes(carId)) {
@@ -467,23 +672,38 @@ export default function App() {
   const handleSelectCar = (carId: CarId, e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
     const cfg = saveRef.current.carConfigs[carId];
-    const spec = getCarSpec(carId);
-    const paint = cfg?.visual.paintColor ?? spec.defaultColor;
-    const rim = cfg?.visual.rimFinish ?? 'silver';
-    const spoiler = cfg?.visual.spoilerStyle ?? 'gt';
-    const livery = cfg?.visual.liveryPattern ?? 'clean';
-    const glow = cfg?.visual.underglowColor ?? null;
+    const defVis = createDefaultVisualConfig(carId);
+    const paint = cfg?.visual.paintColor ?? defVis.paintColor;
+    const finish = cfg?.visual.paintFinish ?? defVis.paintFinish;
+    const rim = cfg?.visual.rimFinish ?? defVis.rimFinish;
+    const wheel = cfg?.visual.wheelStyle ?? defVis.wheelStyle;
+    const spoiler = cfg?.visual.spoilerStyle ?? defVis.spoilerStyle;
+    const livery = cfg?.visual.liveryPattern ?? defVis.liveryPattern;
+    const glow = cfg?.visual.underglowColor ?? defVis.underglowColor;
+    const tint = cfg?.visual.windowTint ?? defVis.windowTint;
+    const caliper = cfg?.visual.caliperColor ?? defVis.caliperColor;
+    const exhaust = cfg?.visual.exhaustStyle ?? defVis.exhaustStyle;
     setSelectedCarId(carId);
     setSelectedColor(paint);
+    setSelectedPaintFinish(finish);
     setSelectedRimFinish(rim);
+    setSelectedWheelStyle(wheel);
     setSelectedSpoilerStyle(spoiler);
     setSelectedLiveryPattern(livery);
     setSelectedUnderglowColor(glow);
+    setSelectedWindowTint(tint);
+    setSelectedCaliperColor(caliper);
+    setSelectedExhaustStyle(exhaust);
     engineRef.current?.selectCar(carId, paint);
+    engineRef.current?.setPaintFinish(finish);
     engineRef.current?.setRimFinish(rim);
+    engineRef.current?.setWheelStyle(wheel);
     engineRef.current?.setSpoilerStyle(spoiler);
     engineRef.current?.setLiveryPattern(livery);
     engineRef.current?.setUnderglowColor(glow);
+    engineRef.current?.setWindowTint(tint);
+    engineRef.current?.setCaliperColor(caliper);
+    engineRef.current?.setExhaustStyle(exhaust);
     if (cfg) engineRef.current?.setPlayerUpgrades(cfg.upgrades);
     if (saveRef.current.unlockedCars.includes(carId)) {
       persistCarVisual(carId, { paintColor: paint, rimFinish: rim });
@@ -497,11 +717,25 @@ export default function App() {
     persistCarVisual(selectedCarId, { paintColor: color });
   };
 
+  const handleSelectPaintFinish = (finish: PaintFinish, e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    setSelectedPaintFinish(finish);
+    engineRef.current?.setPaintFinish(finish);
+    persistCarVisual(selectedCarId, { paintFinish: finish });
+  };
+
   const handleSelectRim = (rimId: RimFinishId, e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
     setSelectedRimFinish(rimId);
     engineRef.current?.setRimFinish(rimId);
     persistCarVisual(selectedCarId, { rimFinish: rimId });
+  };
+
+  const handleSelectWheelStyle = (style: WheelStyle, e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    setSelectedWheelStyle(style);
+    engineRef.current?.setWheelStyle(style);
+    persistCarVisual(selectedCarId, { wheelStyle: style });
   };
 
   const handleSelectSpoiler = (style: SpoilerStyle, e: React.MouseEvent<HTMLButtonElement>) => {
@@ -523,6 +757,27 @@ export default function App() {
     setSelectedUnderglowColor(color);
     engineRef.current?.setUnderglowColor(color);
     persistCarVisual(selectedCarId, { underglowColor: color });
+  };
+
+  const handleSelectWindowTint = (tint: WindowTint, e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    setSelectedWindowTint(tint);
+    engineRef.current?.setWindowTint(tint);
+    persistCarVisual(selectedCarId, { windowTint: tint });
+  };
+
+  const handleSelectCaliperColor = (color: number, e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    setSelectedCaliperColor(color);
+    engineRef.current?.setCaliperColor(color);
+    persistCarVisual(selectedCarId, { caliperColor: color });
+  };
+
+  const handleSelectExhaustStyle = (style: ExhaustStyle, e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    setSelectedExhaustStyle(style);
+    engineRef.current?.setExhaustStyle(style);
+    persistCarVisual(selectedCarId, { exhaustStyle: style });
   };
 
   const handleSetGarageCamera = (preset: GarageCameraPreset, e: React.MouseEvent<HTMLButtonElement>) => {
@@ -564,15 +819,25 @@ export default function App() {
       const fallbackCfg = saveRef.current.carConfigs[fallbackId];
       setSelectedCarId(fallbackId);
       setSelectedColor(fallbackCfg.visual.paintColor);
+      setSelectedPaintFinish(fallbackCfg.visual.paintFinish);
       setSelectedRimFinish(fallbackCfg.visual.rimFinish);
+      setSelectedWheelStyle(fallbackCfg.visual.wheelStyle);
       setSelectedSpoilerStyle(fallbackCfg.visual.spoilerStyle);
       setSelectedLiveryPattern(fallbackCfg.visual.liveryPattern);
       setSelectedUnderglowColor(fallbackCfg.visual.underglowColor);
+      setSelectedWindowTint(fallbackCfg.visual.windowTint);
+      setSelectedCaliperColor(fallbackCfg.visual.caliperColor);
+      setSelectedExhaustStyle(fallbackCfg.visual.exhaustStyle);
       engineRef.current?.selectCar(fallbackId, fallbackCfg.visual.paintColor);
+      engineRef.current?.setPaintFinish(fallbackCfg.visual.paintFinish);
       engineRef.current?.setRimFinish(fallbackCfg.visual.rimFinish);
+      engineRef.current?.setWheelStyle(fallbackCfg.visual.wheelStyle);
       engineRef.current?.setSpoilerStyle(fallbackCfg.visual.spoilerStyle);
       engineRef.current?.setLiveryPattern(fallbackCfg.visual.liveryPattern);
       engineRef.current?.setUnderglowColor(fallbackCfg.visual.underglowColor);
+      engineRef.current?.setWindowTint(fallbackCfg.visual.windowTint);
+      engineRef.current?.setCaliperColor(fallbackCfg.visual.caliperColor);
+      engineRef.current?.setExhaustStyle(fallbackCfg.visual.exhaustStyle);
       engineRef.current?.setPlayerUpgrades(fallbackCfg.upgrades);
     }
     engineRef.current?.closeGarage();
@@ -581,10 +846,46 @@ export default function App() {
   const handleStart = (e?: React.MouseEvent<HTMLButtonElement>) => {
     e?.currentTarget.blur();
     setShowCareer(false);
+    if (selectedMode === 'championship') {
+      const freshChamp = createChampionshipSession(selectedMapId);
+      champRef.current = freshChamp;
+      setChampionship(freshChamp);
+    } else {
+      champRef.current = null;
+      setChampionship(null);
+    }
     engineRef.current?.startRace();
-    // Re-focus the game surface: blurring the button can drop keyboard focus in
-    // some browsers, which would leave the car unable to move.
     engineRef.current?.focusGame();
+  };
+
+  const handleNextChampionshipRound = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.blur();
+    const cur = champRef.current;
+    if (!cur || !cur.active || cur.roundIndex >= cur.mapIds.length - 1) return;
+    const nextIdx = cur.roundIndex + 1;
+    const nextMap = cur.mapIds[nextIdx];
+    const nextChamp: ChampionshipSession = { ...cur, roundIndex: nextIdx };
+    champRef.current = nextChamp;
+    setChampionship(nextChamp);
+    setSelectedMapId(nextMap);
+    activeMapIdRef.current = nextMap;
+    engineRef.current?.setMap(nextMap);
+    setTrackMinimapData(engineRef.current?.getTrackMinimapData() ?? null);
+    engineRef.current?.startRace();
+    engineRef.current?.focusGame();
+  };
+
+  const handleCycleCamera = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.blur();
+    engineRef.current?.cycleCameraPreset();
+    engineRef.current?.focusGame();
+  };
+
+  const handleSelectTitle = (titleId: string) => {
+    const next = { ...saveRef.current, selectedTitleId: titleId };
+    saveRef.current = next;
+    setSaveData(next);
+    void saveCareerData(next);
   };
 
   const handleRestart = (e?: React.MouseEvent<HTMLButtonElement>) => {
@@ -632,15 +933,25 @@ export default function App() {
     const carCfg = nextSave.carConfigs[nextSave.selectedCarId];
     if (carCfg) {
       setSelectedColor(carCfg.visual.paintColor);
+      setSelectedPaintFinish(carCfg.visual.paintFinish);
       setSelectedRimFinish(carCfg.visual.rimFinish);
+      setSelectedWheelStyle(carCfg.visual.wheelStyle);
       setSelectedSpoilerStyle(carCfg.visual.spoilerStyle);
       setSelectedLiveryPattern(carCfg.visual.liveryPattern);
       setSelectedUnderglowColor(carCfg.visual.underglowColor);
+      setSelectedWindowTint(carCfg.visual.windowTint);
+      setSelectedCaliperColor(carCfg.visual.caliperColor);
+      setSelectedExhaustStyle(carCfg.visual.exhaustStyle);
       engineRef.current?.selectCar(nextSave.selectedCarId, carCfg.visual.paintColor);
+      engineRef.current?.setPaintFinish(carCfg.visual.paintFinish);
       engineRef.current?.setRimFinish(carCfg.visual.rimFinish);
+      engineRef.current?.setWheelStyle(carCfg.visual.wheelStyle);
       engineRef.current?.setSpoilerStyle(carCfg.visual.spoilerStyle);
       engineRef.current?.setLiveryPattern(carCfg.visual.liveryPattern);
       engineRef.current?.setUnderglowColor(carCfg.visual.underglowColor);
+      engineRef.current?.setWindowTint(carCfg.visual.windowTint);
+      engineRef.current?.setCaliperColor(carCfg.visual.caliperColor);
+      engineRef.current?.setExhaustStyle(carCfg.visual.exhaustStyle);
       engineRef.current?.setPlayerUpgrades(carCfg.upgrades);
     }
     engineRef.current?.setMap(nextSave.selectedMapId);
@@ -665,7 +976,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#161c28] text-[#d8dde8]">
+    <div className="relative h-screen w-screen overflow-hidden bg-[#090c14] text-slate-100">
       <div ref={mountRef} className="fixed inset-0 z-0" />
 
       {phase === 'title' && (
@@ -679,9 +990,11 @@ export default function App() {
           selectedDifficulty={selectedDifficulty}
           selectedTimeOfDay={selectedTimeOfDay}
           selectedWeather={selectedWeather}
+          cameraPreset={prefs.ui.cameraPreset}
           randomRoutes={randomRoutes}
           routeVariantLabel={routeVariantLabel}
           driverLevel={saveData.level}
+          driverTitle={activeDriverTitle}
           credits={saveData.credits}
           onSelectMap={handleSelectMap}
           onSelectMode={handleSelectMode}
@@ -689,6 +1002,9 @@ export default function App() {
           onSelectDifficulty={handleSelectDifficulty}
           onSelectTimeOfDay={handleSelectTimeOfDay}
           onSelectWeather={handleSelectWeather}
+          onSelectCameraPreset={(preset) =>
+            setPrefs((prev) => ({ ...prev, ui: { ...prev.ui, cameraPreset: preset } }))
+          }
           onToggleRandomRoutes={handleToggleRandomRoutes}
           onRollRoute={handleRollRoute}
           onOpenGarage={handleOpenGarage}
@@ -704,20 +1020,30 @@ export default function App() {
           activeMap={activeMap}
           selectedCarId={selectedCarId}
           selectedColor={selectedColor}
+          selectedPaintFinish={selectedPaintFinish}
           selectedRimFinish={selectedRimFinish}
+          selectedWheelStyle={selectedWheelStyle}
           selectedSpoilerStyle={selectedSpoilerStyle}
           selectedLiveryPattern={selectedLiveryPattern}
           selectedUnderglowColor={selectedUnderglowColor}
+          selectedWindowTint={selectedWindowTint}
+          selectedCaliperColor={selectedCaliperColor}
+          selectedExhaustStyle={selectedExhaustStyle}
           upgrades={saveData.carConfigs[selectedCarId]?.upgrades ?? saveData.carConfigs.apex.upgrades}
           unlockedCars={saveData.unlockedCars}
           credits={saveData.credits}
           driverLevel={saveData.level}
           onSelectCar={handleSelectCar}
           onSelectColor={handleSelectColor}
+          onSelectPaintFinish={handleSelectPaintFinish}
           onSelectRim={handleSelectRim}
+          onSelectWheelStyle={handleSelectWheelStyle}
           onSelectSpoiler={handleSelectSpoiler}
           onSelectLivery={handleSelectLivery}
           onSelectUnderglow={handleSelectUnderglow}
+          onSelectWindowTint={handleSelectWindowTint}
+          onSelectCaliperColor={handleSelectCaliperColor}
+          onSelectExhaustStyle={handleSelectExhaustStyle}
           onSetCameraPreset={handleSetGarageCamera}
           onUnlockCar={handleUnlockCar}
           onBuyUpgrade={handleBuyUpgrade}
@@ -734,6 +1060,7 @@ export default function App() {
         trackMinimapData={trackMinimapData}
         showMinimap={prefs.ui.showMinimap}
         showPerfOverlay={prefs.ui.showPerfOverlay}
+        showTelemetryBar={prefs.ui.showTelemetryBar}
         unitLabel={prefs.ui.unitSystem === 'kmh' ? 'KM/H' : 'MPH'}
         refs={{
           posValRef,
@@ -759,10 +1086,15 @@ export default function App() {
           minimapRef,
           perfTextRef,
           shiftLedRefs,
+          telemetryAvgRef,
+          telemetryDriftRef,
+          telemetryBoostRef,
+          cameraLabelRef,
         }}
         onMute={handleMute}
         onPause={handlePause}
         onRestart={handleRestart}
+        onCycleCamera={handleCycleCamera}
         onTouchInput={(partial) => engineRef.current?.setTouchInput(partial)}
       />
 
@@ -784,8 +1116,10 @@ export default function App() {
       {phase === 'paused' && (
         <PauseModal
           hasReplay={engineRef.current?.hasReplayData() ?? false}
+          cameraPresetLabel={CAMERA_LABELS[prefs.ui.cameraPreset]}
           onResume={handlePause}
           onRestart={handleRestart}
+          onCycleCamera={handleCycleCamera}
           onEnterPhoto={handleEnterPhoto}
           onStartReplay={handleStartReplay}
           onOpenGarage={handleOpenGarage}
@@ -799,15 +1133,22 @@ export default function App() {
           finishSummary={finishSummary}
           rewards={lastRewards}
           hasReplay={engineRef.current?.hasReplayData() ?? false}
+          championship={championship}
           onStartReplay={handleStartReplay}
           onEnterPhoto={handleEnterPhoto}
           onOpenGarage={handleOpenGarage}
           onRestart={handleRestart}
+          onNextRound={handleNextChampionshipRound}
+          onExitToTitle={handleCloseGarage}
         />
       )}
 
       {showCareer && (
-        <CareerModal save={saveData} onClose={() => setShowCareer(false)} />
+        <CareerModal
+          save={saveData}
+          onSelectTitle={handleSelectTitle}
+          onClose={() => setShowCareer(false)}
+        />
       )}
 
       {showSettings && (

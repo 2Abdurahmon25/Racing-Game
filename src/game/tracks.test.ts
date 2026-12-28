@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAP_CATALOG, getMapConfig } from './maps';
 import { buildTrack, describeRouteVariant, findNearestShortcutPoint } from './track';
+import { sampleTerrainHeight } from './terrain';
 import { createInitialRaceState, getPlayerRacer, stepRace } from './raceLogic';
 
-test('all 8 circuits build valid closed splines, 3 rivers, and an inside shortcut', () => {
-  assert.equal(MAP_CATALOG.length, 8);
+test('all 18 circuits build valid closed splines, 3 rivers, and an inside shortcut', () => {
+  assert.equal(MAP_CATALOG.length, 18);
   for (const cfg of MAP_CATALOG) {
     const track = buildTrack(cfg.id);
     assert.equal(track.mapId, cfg.id);
@@ -23,6 +24,31 @@ test('all 8 circuits build valid closed splines, 3 rivers, and an inside shortcu
         assert.ok(d >= 4.0, `${cfg.id} obstacle ${ob.id} too close (${d.toFixed(1)}) to shortcut`);
       }
     }
+  }
+});
+
+test('sampleTerrainHeight keeps road corridor flat and provides valid finite off-road relief across all 18 maps', () => {
+  for (const cfg of MAP_CATALOG) {
+    const track = buildTrack(cfg.id);
+    // Check road centerline samples remain flush near y = 0
+    for (let i = 0; i < track.samples.length; i += 24) {
+      const s = track.samples[i];
+      const hRoad = sampleTerrainHeight(track, s.x, s.z);
+      assert.ok(Number.isFinite(hRoad), `${cfg.id} non-finite road height`);
+      assert.ok(hRoad >= -0.08 && hRoad <= 0.02, `${cfg.id} road height ${hRoad} should be flat under road`);
+    }
+
+    // Check outer landscape points return finite values with varied relief
+    let maxAbsOuter = 0;
+    for (let a = 0; a < 8; a++) {
+      const ang = (a / 8) * Math.PI * 2;
+      for (const r of [240, 340, 420]) {
+        const hOuter = sampleTerrainHeight(track, Math.cos(ang) * r, Math.sin(ang) * r);
+        assert.ok(Number.isFinite(hOuter), `${cfg.id} non-finite outer height at r=${r}`);
+        maxAbsOuter = Math.max(maxAbsOuter, Math.abs(hOuter));
+      }
+    }
+    assert.ok(maxAbsOuter > 1.0, `${cfg.id} outer terrain relief too flat (${maxAbsOuter})`);
   }
 });
 

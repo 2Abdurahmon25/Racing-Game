@@ -24,6 +24,7 @@ export interface AiDriverInput {
   bodyPitch: number;
   boostFuel: number;
   isBoosting: boolean;
+  boostLocked?: boolean;
   trackIndex: number;
   trackS: number;
   onShortcut?: boolean;
@@ -47,6 +48,8 @@ export interface AiPeerRacer {
   trackS: number;
   speed: number;
   eliminated: boolean;
+  lateral?: number; // cached track lateral offset to avoid per-peer lookups
+  isPlayer?: boolean;
 }
 
 function yawFromForward(tx: number, tz: number): number {
@@ -143,6 +146,16 @@ export function getPersonalityProfile(p: AiPersonality): PersonalityProfile {
         laneWander: 1.85,
         speedBias: 0.93,
       };
+    case 'opportunist':
+      return {
+        apexWeight: 0.86,
+        cornerConfidence: 1.04,
+        nitroThreshold: 18,
+        passAggression: 1.45,
+        blockAggression: 0.9,
+        laneWander: 0.65,
+        speedBias: 1.025,
+      };
     case 'balanced':
     default:
       return {
@@ -160,8 +173,9 @@ export function getPersonalityProfile(p: AiPersonality): PersonalityProfile {
 /**
  * Fair, multi-point AI racecraft planner:
  * - Zero cheat rubber-banding (uses real aerodynamic slipstream drafting instead)
- * - 5 distinct driver personalities (aggressive, defensive, technical, balanced, beginner)
- * - Dual-horizon corner speed planning, river ford threading, rock & traffic avoidance
+ * - 6 distinct driver personalities (aggressive, defensive, technical, opportunist, balanced, beginner)
+ * - Out-in-out corner racing line, dual-gap overtaking, side-by-side squeeze avoidance, strategic exit nitro
+ * - Cached peer lateral offsets for zero redundant track searches per frame
  * - Automatic stuck / off-track recovery back onto centerline
  */
 export function stepAiDriver(params: {
@@ -180,119 +194,178 @@ export function stepAiDriver(params: {
   const diffMult = getDifficultyMultiplier(difficulty);
 
   const nearSc = findNearestShortcutPoint(track, r.x, r.z);
-  const currentlyOnShortcut = Boolean(nearSc && nearSc.onShortcut && track.shortcut);
+  const scTotal = track.shortcut?.samples.length ?? 0;
+  const currentlyOnShortcut = Boolean(
+    nearSc &&
+      nearSc.onShortcut &&
+      track.shortcut &&
+      nearSc.index < scTotal - 2,
+  );
 
-  // 1. Stuck / off-track recovery check
-  if (!r.finished && !r.eliminated && elapsed > 2.2) {
+  // 1. Real displacement / heading stuck recovery (uses actual world velocity, not throttle scalar!)
+  const { fx: rfxInit, fz: rfzInit } = forwardFromYaw(r.yaw);
+  const actualWorldSpeed = Math.hypot(r.vx, r.vz);
+  const roadAlignDot = rfxInit * nearSelf.tx + rfzInit * nearSelf.tz;
+
+  if (!r.finished && !r.eliminated && elapsed > 1.8) {
     const offRoad = currentlyOnShortcut
       ? Math.abs(nearSc!.lateral) > (track.shortcut?.roadHalfWidth ?? 7.4) + 3.5
       : Math.abs(nearSelf.lateral) > track.roadHalfWidth + 4.5;
-    if (Math.abs(r.speed) < 4.5 || offRoad) {
-      r.aiStuckTimer += dt;
+    const facingWrongWay = roadAlignDot < 0.25;
+    if (actualWorldSpeed < 5.0 || offRoad || facingWrongWay) {
+      r.aiStuckTimer += dt * (facingWrongWay ? 1.6 : 1.0);
     } else {
-      r.aiStuckTimer = Math.max(0, r.aiStuckTimer - dt * 2.0);
+      r.aiStuckTimer = Math.max(0, r.aiStuckTimer - dt * 2.2);
     }
 
-    if (r.aiStuckTimer > 1.35) {
+    if (r.aiStuckTimer > 0.95) {
       const roadYaw = yawFromForward(nearSelf.tx, nearSelf.tz);
-      const recoverX = nearSelf.x + nearSelf.nx * Math.max(-maxLane * 0.5, Math.min(maxLane * 0.5, nearSelf.lateral * 0.55));
-      const recoverZ = nearSelf.z + nearSelf.nz * Math.max(-maxLane * 0.5, Math.min(maxLane * 0.5, nearSelf.lateral * 0.55));
-      r.x += (recoverX - r.x) * Math.min(1, dt * 4.5);
-      r.z += (recoverZ - r.z) * Math.min(1, dt * 4.5);
-      r.yaw = yawFromForward(
-        nearSelf.tx * Math.cos(0) - 0,
-        nearSelf.tz,
-      );
+      const safeLat = Math.max(-maxLane * 0.55, Math.min(maxLane * 0.55, nearSelf.lateral * 0.5));
+      const recoverX = nearSelf.x + nearSelf.nx * safeLat;
+      const recoverZ = nearSelf.z + nearSelf.nz * safeLat;
+      r.x += (recoverX - r.x) * Math.min(1, dt * 6.5);
+      r.z += (recoverZ - r.z) * Math.min(1, dt * 6.5);
       const yawDiff = normalizeAngle(roadYaw - r.yaw);
-      r.yaw = normalizeAngle(r.yaw + yawDiff * 0.6);
-      r.speed = Math.max(12, r.speed);
+      r.yaw = normalizeAngle(r.yaw + yawDiff * 0.85);
+      const { fx: recFx, fz: recFz } = forwardFromYaw(r.yaw);
+      const launchSpd = Math.max(15, r.speed * 0.72);
+      r.speed = launchSpd;
+      r.vx = recFx * launchSpd;
+      r.vz = recFz * launchSpd;
       r.aiStuckTimer = 0;
     }
   }
 
-  // 2. Dual-horizon corner curvature lookahead
-  const smNear = sampleTrackAt(track, r.trackS + 19);
-  const smFar = sampleTrackAt(track, r.trackS + 48);
-  const smDeep = sampleTrackAt(track, r.trackS + 78);
-  const turnCurvature = normalizeAngle(
-    yawFromForward(smFar.tx, smFar.tz) - yawFromForward(smNear.tx, smNear.tz),
-  );
-  const deepCurvature = normalizeAngle(
-    yawFromForward(smDeep.tx, smDeep.tz) - yawFromForward(smFar.tx, smFar.tz),
-  );
+  // 2. Dual-horizon corner curvature lookahead + out-in-out racing line
+  const smNear = sampleTrackAt(track, r.trackS + 18);
+  const smMid = sampleTrackAt(track, r.trackS + 34);
+  const smFar = sampleTrackAt(track, r.trackS + 52);
+  const smDeep = sampleTrackAt(track, r.trackS + 82);
+  const yawNear = yawFromForward(smNear.tx, smNear.tz);
+  const yawMid = yawFromForward(smMid.tx, smMid.tz);
+  const yawFar = yawFromForward(smFar.tx, smFar.tz);
+  const yawDeep = yawFromForward(smDeep.tx, smDeep.tz);
 
+  const immediateCurve = normalizeAngle(yawMid - yawNear);
+  const turnCurvature = normalizeAngle(yawFar - yawNear);
+  const deepCurvature = normalizeAngle(yawDeep - yawFar);
+
+  // Out-in-out: widen to the outside before a sharp turn, cut deeply toward the apex inside
+  const entryWidening =
+    Math.abs(immediateCurve) < 0.16 && Math.abs(deepCurvature) > 0.28
+      ? Math.sign(deepCurvature) * Math.min(maxLane * 0.58, Math.abs(deepCurvature) * 5.2 * prof.apexWeight)
+      : 0;
   const apexBias = Math.max(
-    -maxLane * 0.72,
-    Math.min(maxLane * 0.72, -turnCurvature * 8.4 * prof.apexWeight),
+    -maxLane * 0.78,
+    Math.min(maxLane * 0.78, -turnCurvature * 9.0 * prof.apexWeight + entryWidening),
   );
 
   const upcomingRiver = getUpcomingRiver(r.trackS, track);
-  let targetLane = apexBias + Math.sin(elapsed * 0.35 + r.aiLanePhase) * prof.laneWander;
+  let targetLane = apexBias + Math.sin(elapsed * 0.32 + r.aiLanePhase) * prof.laneWander;
 
-  // Check for drafting opportunity + traffic passing / defensive blocking
+  // Check for drafting opportunity, clean lane passing, and anti-pileup traffic braking
   let slipstreamBonus = 0;
+  let overtakeUrgency = 0;
+  let blockedCapSpeed = Infinity;
 
   if (upcomingRiver) {
-    const riverJitter = Math.sin(r.aiLanePhase) * Math.min(1.5, upcomingRiver.gapHalfWidth * 0.42);
+    const riverJitter = Math.sin(r.aiLanePhase) * Math.min(1.4, upcomingRiver.gapHalfWidth * 0.4);
     targetLane = upcomingRiver.gapCenterLat + riverJitter;
   } else {
     let trafficPush = 0;
     let blockPush = 0;
+    let sideSafetyPush = 0;
+    let bestLeftClear = maxLane - nearSelf.lateral;
+    let bestRightClear = nearSelf.lateral + maxLane;
+    const launchDamp = elapsed < 1.5 ? 0.35 + (elapsed / 1.5) * 0.65 : 1.0;
 
     for (let i = 0; i < peers.length; i++) {
       const other = peers[i];
       if (other.id === r.id || other.eliminated) continue;
       const aheadDist = wrapDistance(other.trackS - r.trackS, track.totalLength);
       const behindDist = wrapDistance(r.trackS - other.trackS, track.totalLength);
+      const otherLat =
+        other.lateral !== undefined
+          ? other.lateral
+          : findNearestTrackPoint(track, other.x, other.z, other.trackIndex).lateral;
 
-      if (aheadDist > 2 && aheadDist < 28) {
-        const otherLat = findNearestTrackPoint(track, other.x, other.z, other.trackIndex).lateral;
+      // Measure free space on each side when a car is ahead
+      if (aheadDist > 0.5 && aheadDist < 32) {
         const latGap = nearSelf.lateral - otherLat;
-        if (Math.abs(latGap) < 3.6 && aheadDist < 20) {
-          // Real aerodynamic slipstream draft before pulling out to overtake
-          slipstreamBonus = Math.max(slipstreamBonus, (1 - aheadDist / 20) * 1.85);
+        if (otherLat > nearSelf.lateral - 1.5) {
+          bestLeftClear = Math.min(bestLeftClear, Math.max(0, otherLat - nearSelf.lateral - 2.2));
         }
-        if (Math.abs(latGap) < 4.1) {
-          const passDir = otherLat >= 0 ? -1 : 1;
-          trafficPush += passDir * (5.2 * prof.passAggression * (1 - aheadDist / 30));
+        if (otherLat < nearSelf.lateral + 1.5) {
+          bestRightClear = Math.min(bestRightClear, Math.max(0, nearSelf.lateral - otherLat - 2.2));
+        }
+        if (Math.abs(latGap) < 3.4 && aheadDist < 22) {
+          slipstreamBonus = Math.max(slipstreamBonus, (1 - aheadDist / 22) * 2.1);
+          overtakeUrgency = Math.max(overtakeUrgency, other.isPlayer ? 1.0 : 0.72);
+        }
+        if (Math.abs(latGap) < 4.4) {
+          const leftSpace = maxLane - otherLat + bestLeftClear * 0.4;
+          const rightSpace = otherLat + maxLane + bestRightClear * 0.4;
+          const passDir = leftSpace >= rightSpace ? 1 : -1;
+          trafficPush += passDir * (4.8 * prof.passAggression * (1 - aheadDist / 34));
+        }
+        // Smooth longitudinal speed-matching if directly boxed behind a slower car
+        if (aheadDist < 9.5 && Math.abs(latGap) < 2.9 && other.speed < r.speed + 2) {
+          const distRatio = Math.max(0, (aheadDist - 3.2) / 6.3);
+          const safeCap = Math.max(8, other.speed + distRatio * 6.5);
+          blockedCapSpeed = Math.min(blockedCapSpeed, safeCap);
         }
       } else if (
-        prof.blockAggression > 0.7 &&
-        behindDist > 3 &&
-        behindDist < 15 &&
-        other.speed > r.speed - 1
+        prof.blockAggression > 0.65 &&
+        behindDist > 2.5 &&
+        behindDist < 19 &&
+        other.speed > r.speed - 2.2
       ) {
-        const otherLat = findNearestTrackPoint(track, other.x, other.z, other.trackIndex).lateral;
-        if (Math.abs(otherLat - nearSelf.lateral) < 5.5) {
-          blockPush += Math.sign(otherLat - nearSelf.lateral) * 1.6 * prof.blockAggression;
+        const insideDir = Math.abs(turnCurvature) > 0.14 ? -Math.sign(turnCurvature) : Math.sign(otherLat - nearSelf.lateral);
+        if (Math.abs(otherLat - nearSelf.lateral) < 6.4) {
+          blockPush += insideDir * (1.6 * prof.blockAggression * (1 - behindDist / 22));
+        }
+      }
+
+      // Side-by-side wheel-to-wheel awareness: give clean racing room
+      const nearLongitudinal = aheadDist < 4.8 || behindDist < 4.8;
+      if (nearLongitudinal) {
+        const latDiff = nearSelf.lateral - otherLat;
+        if (Math.abs(latDiff) < 3.9 && Math.abs(latDiff) > 0.05) {
+          const squeezeWeight = other.isPlayer ? 3.8 : 2.9;
+          sideSafetyPush += Math.sign(latDiff) * squeezeWeight * (1 - Math.abs(latDiff) / 4.2);
         }
       }
     }
 
+    // Clamp summed pushes so pack clusters never produce violent lateral swerves
+    trafficPush = Math.max(-5.4, Math.min(5.4, trafficPush));
+    blockPush = Math.max(-2.6, Math.min(2.6, blockPush)) * launchDamp;
+    sideSafetyPush = Math.max(-3.6, Math.min(3.6, sideSafetyPush)) * (0.6 + 0.4 * launchDamp);
+
     let rockPush = 0;
+    const { fx: rfx, fz: rfz } = forwardFromYaw(r.yaw);
     for (let i = 0; i < track.obstacles.length; i++) {
       const ob = track.obstacles[i];
       if (!ob.onEdge || destroyedObstacleIds.has(ob.id)) continue;
       const dx = ob.x - r.x;
       const dz = ob.z - r.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < 36 * 36) {
-        const { fx, fz } = forwardFromYaw(r.yaw);
-        const dotFwd = dx * fx + dz * fz;
-        if (dotFwd > 0 && dotFwd < 34) {
+      if (distSq < 38 * 38) {
+        const dotFwd = dx * rfx + dz * rfz;
+        if (dotFwd > 0 && dotFwd < 36) {
           const obLat = findNearestTrackPoint(track, ob.x, ob.z, r.trackIndex).lateral;
-          if (Math.abs(obLat - nearSelf.lateral) < ob.radius + 3.2) {
-            rockPush += (obLat >= nearSelf.lateral ? -1 : 1) * 5.8;
+          if (Math.abs(obLat - nearSelf.lateral) < ob.radius + 3.4) {
+            rockPush += (obLat >= nearSelf.lateral ? -1 : 1) * 6.4;
           }
         }
       }
     }
 
-    targetLane += trafficPush + blockPush + rockPush;
+    targetLane += trafficPush + blockPush + sideSafetyPush + Math.max(-6.4, Math.min(6.4, rockPush));
   }
 
   targetLane = Math.max(-maxLane, Math.min(maxLane, targetLane));
-  r.aiTargetLane += (targetLane - r.aiTargetLane) * (1 - Math.exp(-5.8 * dt));
+  r.aiTargetLane += (targetLane - r.aiTargetLane) * (1 - Math.exp(-6.2 * dt));
 
   const lookAhead = 15 + Math.max(0, r.speed) * 0.28;
   let tx: number;
@@ -302,20 +375,29 @@ export function stepAiDriver(params: {
   const wantsShortcut =
     Boolean(sc) &&
     difficulty !== 'rookie' &&
-    (r.aiPersonality === 'aggressive' || r.aiPersonality === 'technical' || difficulty === 'ace' || difficulty === 'legend');
+    (r.aiPersonality === 'aggressive' ||
+      r.aiPersonality === 'technical' ||
+      r.aiPersonality === 'opportunist' ||
+      difficulty === 'ace' ||
+      difficulty === 'legend');
   const distToScEntry = sc ? wrapDistance(sc.entryS - r.trackS, track.totalLength) : Infinity;
 
-  if (sc && wantsShortcut && (currentlyOnShortcut || (distToScEntry >= 0 && distToScEntry < 28))) {
-    // Pick a target sample further along the shortcut spline (or exit back onto main road)
-    let targetSampleSc = sc.samples[sc.samples.length - 1];
-    if (currentlyOnShortcut && nearSc) {
-      const idx = sc.samples.findIndex((s) => s.mainS >= nearSc.mainS + 14);
-      targetSampleSc = idx >= 0 ? sc.samples[idx] : sc.samples[sc.samples.length - 1];
-    } else {
-      targetSampleSc = sc.samples[Math.min(sc.samples.length - 1, 5)];
-    }
-    tx = targetSampleSc.x;
-    tz = targetSampleSc.z;
+  // Enter shortcut only from approach ahead of entry, and exit seamlessly onto main road once near sc.samples end
+  const approachingShortcutEntry =
+    !currentlyOnShortcut &&
+    distToScEntry > 2 &&
+    distToScEntry < 28 &&
+    Math.abs(nearSelf.lateral) < track.roadHalfWidth + 1.5;
+
+  if (sc && wantsShortcut && (currentlyOnShortcut || approachingShortcutEntry)) {
+    const targetIdx =
+      currentlyOnShortcut && nearSc
+        ? Math.min(sc.samples.length - 1, nearSc.index + 3)
+        : Math.min(sc.samples.length - 1, 5);
+    const targetSampleSc = sc.samples[targetIdx];
+    const scLaneOffset = Math.max(-2.6, Math.min(2.6, r.aiTargetLane * 0.4));
+    tx = targetSampleSc.x + targetSampleSc.nx * scLaneOffset;
+    tz = targetSampleSc.z + targetSampleSc.nz * scLaneOffset;
   } else {
     const targetSample = sampleTrackAt(track, r.trackS + lookAhead);
     tx = targetSample.x + targetSample.nx * r.aiTargetLane;
@@ -324,43 +406,57 @@ export function stepAiDriver(params: {
   const desiredYaw = yawFromForward(tx - r.x, tz - r.z);
   const yawDiff = normalizeAngle(desiredYaw - r.yaw);
 
-  const turnRateScale = 0.9 + diffMult * 0.14;
-  const maxTurn = (2.85 + r.aiSkill * 0.68) * turnRateScale * dt;
+  const turnRateScale = 0.92 + diffMult * 0.14;
+  const maxTurn = (2.9 + r.aiSkill * 0.7) * turnRateScale * dt;
   r.yaw = normalizeAngle(r.yaw + Math.max(-maxTurn, Math.min(maxTurn, yawDiff)));
   r.steerAngle = Math.max(-0.4, Math.min(0.4, yawDiff * 1.4));
   r.bodyRoll += (-r.steerAngle * 0.1 - r.bodyRoll) * (1 - Math.exp(-7 * dt));
 
   // Corner braking & exit speed calculation (no cheat rubberbanding!)
-  const combinedCurve = Math.max(Math.abs(turnCurvature), Math.abs(deepCurvature) * 0.7);
+  const combinedCurve = Math.max(Math.abs(turnCurvature), Math.abs(deepCurvature) * 0.72);
   const sharpTurnPenalty = Math.max(
     0.66,
-    1 - combinedCurve * (0.44 / prof.cornerConfidence) - Math.abs(yawDiff) * 0.26,
+    1 - combinedCurve * (0.42 / prof.cornerConfidence) - Math.abs(yawDiff) * 0.25,
   );
 
+  // Strategic corner-exit & overtake nitro deployment with lockout hysteresis
   const spec = getCarSpec(r.carId);
   const straightEnough = Math.abs(turnCurvature) < 0.26 && Math.abs(yawDiff) < 0.18;
+  const exitingCorner = Math.abs(immediateCurve) > 0.16 && Math.abs(deepCurvature) < 0.16;
+  let boostLocked = r.boostLocked ?? false;
+  if (r.boostFuel <= 3) boostLocked = true;
+  if (boostLocked && r.boostFuel >= 30) boostLocked = false;
+  r.boostLocked = boostLocked;
+
+  const strategicWindow =
+    overtakeUrgency > 0.5 || exitingCorner || (Math.abs(deepCurvature) < 0.14 && r.boostFuel > 58);
   const wantNitro =
     !r.finished &&
+    !boostLocked &&
     r.boostFuel > prof.nitroThreshold &&
     straightEnough &&
     upcomingRiver === null &&
-    Math.sin(elapsed * 0.95 + r.aiLanePhase) > (difficulty === 'legend' ? -0.1 : 0.22);
+    blockedCapSpeed > r.speed + 2 &&
+    strategicWindow;
 
   if (wantNitro) {
     r.isBoosting = true;
     r.boostFuel = Math.max(0, r.boostFuel - spec.boostDrain * 0.85 * dt);
+    if (r.boostFuel <= 3) r.boostLocked = true;
   } else {
     r.isBoosting = false;
-    r.boostFuel = Math.min(100, r.boostFuel + 15 * dt);
+    r.boostFuel = Math.min(100, r.boostFuel + 15.5 * dt);
+    if (r.boostLocked && r.boostFuel >= 30) r.boostLocked = false;
   }
 
-  const boostBonus = r.isBoosting ? 11.2 : 0;
-  const targetSpeed = r.finished
+  const boostBonus = r.isBoosting ? 11.4 : 0;
+  const rawTargetSpeed = r.finished
     ? 10
     : Math.min(
-        spec.boostMaxSpeed * (difficulty === 'legend' ? 0.98 : 0.94),
+        spec.boostMaxSpeed * (difficulty === 'legend' ? 0.99 : 0.95),
         r.aiBaseSpeed * prof.speedBias * diffMult * sharpTurnPenalty + slipstreamBonus + boostBonus,
       );
+  const targetSpeed = r.finished ? 10 : Math.min(rawTargetSpeed, blockedCapSpeed);
 
   const accel = r.speed < targetSpeed ? (r.isBoosting ? 36 : 22 * diffMult) : 28;
   if (r.speed < targetSpeed) r.speed = Math.min(targetSpeed, r.speed + accel * dt);

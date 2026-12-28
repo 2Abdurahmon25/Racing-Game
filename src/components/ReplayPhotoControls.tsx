@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Camera, Pause, Play, X } from 'lucide-react';
 import { GamePhase, ReplayCameraAngle } from '../game/types';
 
 interface ReplayPhotoControlsProps {
@@ -49,30 +50,27 @@ export function ReplayPhotoControls({
     return (
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6">
         <div className="flex items-start justify-between">
-          <div className="forza-panel pointer-events-auto rounded-xl px-4 py-2.5">
-            <span className="text-[11px] font-bold tracking-[0.22em] text-amber-300 uppercase">
+          <div className="glass-panel pointer-events-auto rounded-2xl px-4 py-3">
+            <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
               Photo Studio
             </span>
-            <h2 className="font-hud text-2xl font-extrabold text-[#d8dde8] italic">
-              FREE CAMERA CAPTURE
-            </h2>
-            <p className="text-xs text-slate-300">
-              Drag to orbit around your car · Scroll wheel to zoom
-            </p>
+            <h2 className="font-display text-xl font-bold text-white">Free Camera</h2>
+            <p className="text-[11px] text-slate-300">Drag to orbit · Scroll to zoom</p>
           </div>
           <button
             type="button"
             onClick={onExitPhoto}
-            className="forza-btn pointer-events-auto cursor-pointer rounded-xl border border-white/20 bg-black/70 px-4 py-2.5 font-hud text-base font-bold tracking-wider text-[#d8dde8] italic hover:bg-black/90"
+            className="glass-btn pointer-events-auto flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold"
           >
-            EXIT PHOTO
+            <X className="h-4 w-4" />
+            Exit Photo
           </button>
         </div>
 
         <div className="flex justify-center">
-          <div className="forza-panel pointer-events-auto flex flex-wrap items-center gap-4 rounded-2xl px-5 py-3">
-            <label className="flex items-center gap-2.5 text-xs font-bold tracking-wider text-slate-200 uppercase">
-              <span>LENS FOV {fov}°</span>
+          <div className="glass-panel pointer-events-auto flex flex-wrap items-center gap-4 rounded-2xl px-5 py-3">
+            <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-200">
+              <span className="font-display">FOV {fov}°</span>
               <input
                 type="range"
                 min={28}
@@ -83,7 +81,7 @@ export function ReplayPhotoControls({
                   setFov(next);
                   onPhotoFovChange(next);
                 }}
-                className="w-32 accent-[#ff6414]"
+                className="w-32"
               />
             </label>
             <button
@@ -94,9 +92,10 @@ export function ReplayPhotoControls({
                 setCapturedToast(true);
                 window.setTimeout(() => setCapturedToast(false), 1800);
               }}
-              className="forza-btn cursor-pointer rounded-xl bg-[#ff6414] px-5 py-2 font-hud text-lg font-extrabold tracking-wider text-[#ece8e1] italic hover:bg-[#ff7a33]"
+              className="glass-btn-primary font-display flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold tracking-wider uppercase"
             >
-              {capturedToast ? 'PNG SAVED!' : 'CAPTURE PNG'}
+              <Camera className="h-4 w-4" />
+              {capturedToast ? 'PNG Saved' : 'Capture PNG'}
             </button>
           </div>
         </div>
@@ -107,34 +106,34 @@ export function ReplayPhotoControls({
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6">
       <div className="flex items-start justify-between">
-        <div className="forza-panel pointer-events-auto rounded-xl px-4 py-2">
-          <span className="text-[11px] font-bold tracking-[0.22em] text-cyan-300 uppercase">
+        <div className="glass-panel pointer-events-auto rounded-2xl px-4 py-2.5">
+          <span className="text-[10px] font-semibold tracking-[0.2em] text-cyan-300 uppercase">
             Instant Replay
           </span>
-          <div className="font-hud text-xl font-extrabold text-[#d8dde8] italic">
-            30HZ TELEMETRY PLAYBACK
-          </div>
+          <div className="font-display text-lg font-bold text-white">30 Hz Playback</div>
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
           <button
             type="button"
             onClick={onEnterPhotoFromReplay}
-            className="forza-btn cursor-pointer rounded-xl border border-white/20 bg-black/70 px-4 py-2 font-hud text-base font-bold tracking-wider text-amber-300 italic hover:bg-black/90"
+            className="glass-btn flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-amber-200"
           >
-            PHOTO MODE
+            <Camera className="h-3.5 w-3.5" />
+            Photo Mode
           </button>
           <button
             type="button"
             onClick={onExitReplay}
-            className="forza-btn cursor-pointer rounded-xl border border-white/20 bg-black/70 px-4 py-2 font-hud text-base font-bold tracking-wider text-[#d8dde8] italic hover:bg-black/90"
+            className="glass-btn flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
           >
-            EXIT REPLAY
+            <X className="h-3.5 w-3.5" />
+            Exit
           </button>
         </div>
       </div>
 
       <div className="flex justify-center">
-        <div className="forza-panel pointer-events-auto flex w-full max-w-3xl flex-col gap-2.5 rounded-2xl p-4">
+        <div className="glass-panel pointer-events-auto flex w-full max-w-3xl flex-col gap-2.5 rounded-2xl p-4">
           <div className="flex items-center gap-3">
             <input
               ref={scrubRef}
@@ -143,15 +142,10 @@ export function ReplayPhotoControls({
               max={1000}
               defaultValue={0}
               aria-label="Replay timeline scrubber"
-              onChange={(e) => {
-                onReplayScrub(Number(e.target.value) / 1000);
-              }}
-              className="flex-1 accent-[#ff6414]"
+              onChange={(e) => onReplayScrub(Number(e.target.value) / 1000)}
+              className="flex-1"
             />
-            <span
-              ref={timeLabelRef}
-              className="font-hud min-w-[74px] text-right text-sm font-bold text-slate-200"
-            >
+            <span ref={timeLabelRef} className="font-display min-w-[78px] text-right text-xs font-bold text-slate-200">
               0.0s / 0.0s
             </span>
           </div>
@@ -165,9 +159,10 @@ export function ReplayPhotoControls({
                   setPlaying(next);
                   onToggleReplayPlay(next);
                 }}
-                className="forza-btn cursor-pointer rounded-lg bg-[#ff6414] px-4 py-1.5 font-hud text-base font-extrabold tracking-wider text-[#ece8e1] italic"
+                className="glass-btn-primary font-display flex cursor-pointer items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-extrabold uppercase"
               >
-                {playing ? 'PAUSE' : 'PLAY'}
+                {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                {playing ? 'Pause' : 'Play'}
               </button>
               {[0.5, 1, 2].map((sp) => (
                 <button
@@ -177,10 +172,8 @@ export function ReplayPhotoControls({
                     setSpeed(sp);
                     onReplaySpeed(sp);
                   }}
-                  className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-bold ${
-                    speed === sp
-                      ? 'border-amber-300 bg-amber-400/20 text-amber-200'
-                      : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                  className={`font-display cursor-pointer rounded-lg px-2.5 py-1 text-xs font-bold ${
+                    speed === sp ? 'glass-card-active text-amber-200' : 'glass-card text-slate-300'
                   }`}
                 >
                   {sp}x
@@ -197,10 +190,10 @@ export function ReplayPhotoControls({
                     setAngle(cam.id);
                     onReplayAngle(cam.id);
                   }}
-                  className={`cursor-pointer rounded-lg border px-3 py-1 text-xs font-bold tracking-wider uppercase ${
+                  className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-semibold ${
                     angle === cam.id
-                      ? 'border-cyan-300 bg-cyan-400/20 text-cyan-200'
-                      : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                      ? 'border border-cyan-300/60 bg-cyan-400/20 text-cyan-100'
+                      : 'glass-card text-slate-300'
                   }`}
                 >
                   {cam.label}

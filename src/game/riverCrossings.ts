@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { sampleTerrainHeight } from './terrain';
 import { TrackData, sampleTrackAt } from './track';
 
 /**
@@ -383,20 +384,72 @@ export function buildRiverCrossingVisuals(
       rGroup.add(beacon);
     }
 
-    // 7. Riverbank riprap boulder clusters (instanced across all rivers)
+    // 6b. Concrete/stone wing-wall abutments with beveled coping caps & culvert pipes flanking both shoulders
+    const stoneWingMat = new THREE.MeshStandardMaterial({ color: 0x6a6e74, roughness: 0.86, metalness: 0.06 });
+    const capStoneMat = new THREE.MeshStandardMaterial({ color: 0x8e9399, roughness: 0.80, metalness: 0.04 });
+    const culvertMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.68, metalness: 0.42 });
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.52, rv.riverWidth + 3.6), stoneWingMat);
+      wing.position.set(side * (rw + 2.2), 0.68, 0);
+      wing.castShadow = !isSoftwareGl;
+      wing.receiveShadow = true;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.24, rv.riverWidth + 3.95), capStoneMat);
+      cap.position.set(side * (rw + 2.2), 1.52, 0);
+      cap.castShadow = !isSoftwareGl;
+      cap.receiveShadow = true;
+      rGroup.add(wing, cap);
+
+      const culvert = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 3.2, 12), culvertMat);
+      culvert.rotation.z = Math.PI / 2;
+      culvert.position.set(side * (rw + 1.8), 0.32, rv.riverWidth * 0.22);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.10, 6, 12), capStoneMat);
+      collar.rotation.y = Math.PI / 2;
+      collar.position.set(side * (rw + 3.38), 0.32, rv.riverWidth * 0.22);
+      rGroup.add(culvert, collar);
+    }
+
+    // 6c. Rustic timber footbridge off-track in valley/rural/farmland/coastal rivers
+    if (
+      cfg.landmarkStyle === 'valley' ||
+      cfg.landmarkStyle === 'rural' ||
+      cfg.landmarkStyle === 'farmland' ||
+      cfg.landmarkStyle === 'harbor' ||
+      cfg.landmarkStyle === 'coast'
+    ) {
+      const fbMat = new THREE.MeshStandardMaterial({ color: 0x6f4d32, roughness: 0.9 });
+      const fbSpan = rv.riverWidth + 4.8;
+      const fbLat = rv.index % 2 === 0 ? rw + 18 : -(rw + 18);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.28, fbSpan), fbMat);
+      deck.position.set(fbLat, 1.45, 0);
+      deck.castShadow = !isSoftwareGl;
+      rGroup.add(deck);
+      for (const railSide of [-1.15, 1.15]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, fbSpan), fbMat);
+        rail.position.set(fbLat + railSide, 2.28, 0);
+        rGroup.add(rail);
+        for (let p = -2; p <= 2; p++) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.75, 0.14), fbMat);
+          post.position.set(fbLat + railSide, 1.35, p * (fbSpan * 0.22));
+          rGroup.add(post);
+        }
+      }
+    }
+
+    // 7. Riverbank riprap boulder clusters extending naturally up the banks (instanced across all rivers)
     for (const side of [-1, 1]) {
       for (const bank of [-1, 1]) {
-        const count = 11;
+        const count = 15;
         for (let i = 0; i < count; i++) {
-          const lat = side * (rw + 1.8 + i * 2.9 + (rand() - 0.5) * 1.1);
+          const lat = side * (rw + 2.4 + i * 3.1 + (rand() - 0.5) * 1.1);
           const along = bank * (rv.riverWidth * 0.46 + (rand() - 0.5) * 1.6);
           const wx = rv.x + rv.nx * lat + rv.tx * along;
           const wz = rv.z + rv.nz * lat + rv.tz * along;
-          dummy.position.set(wx, 0.12, wz);
+          const ty = sampleTerrainHeight(track, wx, wz);
+          dummy.position.set(wx, ty + 0.14, wz);
           dummy.rotation.set(rand() * 0.6, rand() * Math.PI * 2, rand() * 0.6);
-          const sx = 0.8 + rand() * 1.15;
+          const sx = 0.8 + rand() * 1.25;
           const sy = 0.55 + rand() * 0.9;
-          const sz = 0.8 + rand() * 1.1;
+          const sz = 0.8 + rand() * 1.2;
           dummy.scale.set(sx, sy, sz);
           dummy.updateMatrix();
           boulderMatrices.push(dummy.matrix.clone());

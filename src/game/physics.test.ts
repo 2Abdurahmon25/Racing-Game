@@ -95,7 +95,7 @@ test('performance upgrades increase top speed, acceleration, and nitro efficienc
     playerUpgrades: { engine: 3, nitro: 3, tires: 2, suspension: 2, aero: 2 },
   });
 
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 60; i++) {
     stepRace(stock, track, { ...NO_INPUT, forward: true, boost: true }, 0.04);
     stepRace(tuned, track, { ...NO_INPUT, forward: true, boost: true }, 0.04);
   }

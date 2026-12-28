@@ -7,8 +7,35 @@ export type CarId =
   | 'goliath'
   | 'eclipse'
   | 'vulcan'
-  | 'tempest';
+  | 'tempest'
+  // Muscle Cars
+  | 'mustang'
+  | 'challenger'
+  | 'camaro'
+  | 'corvette'
+  // Rally Cars
+  | 'lancerevo'
+  | 'subaru'
+  | 'stratos'
+  | 'rs200'
+  // Supercars
+  | 'huracan'
+  | 'ferrari'
+  | 'mclaren'
+  | 'porsche'
+  // Hypercars
+  | 'bugatti'
+  | 'koenigsegg'
+  | 'pagani'
+  | 'valkyrie_amr';
+
+export type CarCategory = 'muscle' | 'rally' | 'track' | 'supercar' | 'hypercar' | 'raid' | 'proto';
+
 export type RimFinishId = 'silver' | 'gold' | 'carbon';
+export type WheelStyle = 'y-spoke' | '5-spoke' | 'multi-mesh' | 'deep-dish' | 'turbofan' | 'aero-disc';
+export type PaintFinish = 'metallic' | 'gloss' | 'matte' | 'satin';
+export type WindowTint = 'clear' | 'smoke' | 'dark' | 'blue-tint';
+export type ExhaustStyle = 'dual-ti' | 'quad-sport' | 'center-f1' | 'side-dump';
 export type SpoilerStyle = 'gt' | 'ducktail' | 'twin-blade';
 export type LiveryPattern = 'clean' | 'racing-stripe' | 'rally-slash';
 
@@ -20,7 +47,20 @@ export type MapId =
   | 'neon-district'
   | 'emerald-valley'
   | 'amber-mesa'
-  | 'jade-harbor';
+  | 'jade-harbor'
+  // 10 New Diverse Biomes
+  | 'kalahari-desert'
+  | 'verdant-wasteland'
+  | 'golden-farmland'
+  | 'cloudpeak-pass'
+  | 'pacific-highway'
+  | 'redwood-canopy'
+  | 'vermilion-gorge'
+  | 'frostveil-tundra'
+  | 'iron-foundry'
+  | 'willow-countryside';
+
+export type MapBiomeGroup = 'desert' | 'coastal' | 'mountain' | 'forest' | 'rural' | 'urban' | 'snow';
 
 export type RouteVariantMode = 'standard' | 'chicane' | 'sweeper' | 'reverse' | 'split';
 
@@ -53,7 +93,9 @@ export type RaceMode =
   | 'time-trial'
   | 'checkpoint-challenge'
   | 'elimination'
-  | 'drift-challenge';
+  | 'drift-challenge'
+  | 'championship'
+  | 'sprint-race';
 
 export type DifficultyLevel = 'rookie' | 'pro' | 'ace' | 'legend';
 export type TimeOfDay = 'auto' | 'dawn' | 'noon' | 'sunset' | 'night';
@@ -64,10 +106,15 @@ export type CarUpgrades = Record<UpgradeKey, number>; // 0..3
 
 export interface CarVisualConfig {
   paintColor: number;
+  paintFinish: PaintFinish;
   rimFinish: RimFinishId;
+  wheelStyle: WheelStyle;
   spoilerStyle: SpoilerStyle;
   liveryPattern: LiveryPattern;
   underglowColor: number | null;
+  windowTint: WindowTint;
+  caliperColor: number;
+  exhaustStyle: ExhaustStyle;
 }
 
 export interface CarSavedConfig {
@@ -90,13 +137,28 @@ export interface AudioSettings {
   musicEnabled: boolean;
 }
 
-export type ChaseCameraPreset = 'chase' | 'far' | 'hood';
+export type ChaseCameraPreset = 'chase' | 'far' | 'hood' | 'cockpit' | 'bumper' | 'cinematic';
+
+export interface KeyBindings {
+  accelerate: string;
+  brake: string;
+  steerLeft: string;
+  steerRight: string;
+  boost: string;
+  cameraCycle: string;
+  pause: string;
+  restart: string;
+}
 
 export interface UiSettings {
   showPerfOverlay: boolean;
   showMinimap: boolean;
   unitSystem: 'mph' | 'kmh';
   cameraPreset: ChaseCameraPreset;
+  cameraFov: number;        // 56..86 deg
+  cameraShake: number;      // 0..1.5
+  cameraSmoothness: number; // 0.5..1.6
+  showTelemetryBar: boolean;
 }
 
 export interface LocalPreferences {
@@ -104,6 +166,7 @@ export interface LocalPreferences {
   difficulty: DifficultyLevel;
   audio: AudioSettings;
   ui: UiSettings;
+  keyBindings: KeyBindings;
 }
 
 export interface RaceLaunchOptions {
@@ -118,9 +181,15 @@ export interface RaceLaunchOptions {
   routeSeed?: number;
 }
 
-export type AiPersonality = 'aggressive' | 'defensive' | 'technical' | 'balanced' | 'beginner';
+export type AiPersonality =
+  | 'aggressive'
+  | 'defensive'
+  | 'technical'
+  | 'balanced'
+  | 'beginner'
+  | 'opportunist';
 
-export type GarageCameraPreset = 'hero' | 'front' | 'rear' | 'wheel' | 'top';
+export type GarageCameraPreset = 'hero' | 'front' | 'rear' | 'wheel' | 'top' | 'interior';
 export type ReplayCameraAngle = 'chase' | 'orbit' | 'trackside' | 'hood';
 
 export interface PerformanceMetrics {
@@ -128,6 +197,13 @@ export interface PerformanceMetrics {
   frameTimeMs: number;
   simTimeMs: number;
   drawCalls: number;
+  triangles: number;
+  geometryMb: number;
+  textureMb: number;
+  activeInstances: number;
+  uniqueMaterials: number;
+  shadowUpdates: number;
+  lodSummary: string;
 }
 
 export interface ModeLiveStatus {
@@ -150,4 +226,34 @@ export interface ModeLiveStatus {
   shortcutActive: boolean;
   offTrackWarning: boolean;
   surface: SurfaceType;
+  championshipRound?: number;
+  championshipRoundsTotal?: number;
+  championshipPoints?: number;
+  sprintTargetSeconds?: number;
+}
+
+export interface ChampionshipStanding {
+  id: string;
+  name: string;
+  isPlayer: boolean;
+  points: number;
+  wins: number;
+  lastPlace: number;
+}
+
+export interface ChampionshipSession {
+  active: boolean;
+  mapIds: MapId[];
+  roundIndex: number; // 0..3
+  standings: ChampionshipStanding[];
+}
+
+export interface DailyChallenge {
+  id: string;
+  title: string;
+  description: string;
+  target: number;
+  progress: number;
+  xpReward: number;
+  completed: boolean;
 }

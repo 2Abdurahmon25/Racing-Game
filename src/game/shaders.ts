@@ -464,46 +464,51 @@ export function createNitroFlameMaterial(
         // Crisp translucent flame tongue cutout: opens dark transparent pockets inside outer flame!
         float tongueCut = smoothstep(mix(0.38, 0.24, uIsCore), mix(0.84, 0.68, uIsCore), combined + smoothstep(0.55, 0.98, y) * 0.35);
 
-        // Supersonic Mach shock-diamond pressure rings confined strictly inside first 35% out of nozzle
-        float shockWave = pow(0.5 + 0.5 * cos(downstream * 28.0 - uTime * 26.0), 5.0);
-        float machDiamonds = shockWave * smoothstep(0.45, 0.04, downstream);
+        // Dual supersonic Mach shock-diamond pressure rings with crisp harmonic snap
+        float shockPrimary = pow(0.5 + 0.5 * cos(downstream * 30.0 - uTime * 30.0), 6.0);
+        float shockHarmonic = pow(0.5 + 0.5 * cos(downstream * 18.0 - uTime * 22.0 + 1.1), 4.0);
+        float machDiamonds = (shockPrimary + shockHarmonic * 0.45) * smoothstep(0.62, 0.04, downstream);
 
-        float tipFade = smoothstep(0.06, 0.68 + combined * 0.25, y);
-        float nozzleBlend = smoothstep(1.0, 0.93, y);
+        float tipFade = smoothstep(0.05, 0.64 + combined * 0.26, y);
+        float nozzleBlend = smoothstep(1.0, 0.92, y);
         float axialFade = tipFade * nozzleBlend;
 
-        float fireDensity = axialFade * volMask * tongueCut * 1.15;
-        fireDensity += machDiamonds * volMask * mix(0.08, 0.65, uIsCore);
+        float fireDensity = axialFade * volMask * tongueCut * 1.28;
+        fireDensity += machDiamonds * volMask * mix(0.16, 0.85, uIsCore);
 
-        // Rich realistic combustion gradient (deep ember red -> fiery molten orange -> golden yellow -> nozzle blue plasma)
-        vec3 deepCrimson = vec3(0.88, 0.11, 0.01);
-        vec3 moltenOrange = mix(vec3(1.18, 0.34, 0.03), uOuter * 1.1, 0.4);
-        vec3 amberGold = vec3(1.28, 0.68, 0.12);
-        vec3 nozzleBlue = mix(vec3(0.28, 0.68, 1.35), uCore * 1.15, 0.45);
+        // Rich high-contrast HDR combustion ramp (deep ember -> molten orange -> solar gold -> cyan-blue plasma)
+        vec3 deepCrimson = vec3(0.95, 0.12, 0.02);
+        vec3 moltenOrange = mix(vec3(1.32, 0.38, 0.04), uOuter * 1.25, 0.42);
+        vec3 amberGold = vec3(1.48, 0.82, 0.18);
+        vec3 nozzleBlue = mix(vec3(0.32, 0.82, 1.65), uCore * 1.35, 0.48);
 
-        float heatZone = smoothstep(0.16, 0.72, y + combined * 0.22);
+        float heatZone = smoothstep(0.14, 0.72, y + combined * 0.22);
         vec3 col = mix(deepCrimson, moltenOrange, heatZone);
-        col = mix(col, amberGold, smoothstep(0.56, 0.94, y) * 0.78);
+        col = mix(col, amberGold, smoothstep(0.5, 0.94, y) * 0.86);
 
-        // Blue-violet plasma ONLY right inside exhaust throat & Mach rings (prevents washed-out white fire!)
-        float blueZone = smoothstep(0.76, 0.98, y) * uIsCore + machDiamonds * 0.55 * uIsCore;
-        col = mix(col, nozzleBlue, clamp(blueZone, 0.0, 0.9));
+        // Focused cyan-white plasma throat & shock-diamond peaks for cinema-grade afterburner bloom
+        float blueZone = smoothstep(0.7, 0.98, y) * uIsCore + machDiamonds * 0.62 * uIsCore;
+        col = mix(col, nozzleBlue, clamp(blueZone, 0.0, 0.94));
 
         if (uIsCore > 0.5) {
-          col = mix(moltenOrange, amberGold, smoothstep(0.35, 0.8, y));
-          col = mix(col, nozzleBlue, clamp(smoothstep(0.68, 0.96, y) * 0.78 + machDiamonds * 0.48, 0.0, 0.92));
+          col = mix(moltenOrange, amberGold, smoothstep(0.28, 0.78, y));
+          col = mix(col, nozzleBlue, clamp(smoothstep(0.62, 0.96, y) * 0.84 + machDiamonds * 0.58, 0.0, 0.95));
         }
 
-        // HDR boost so the plume genuinely blooms instead of sitting flat.
-        float strengthScale = mix(1.55, 1.9, uIsCore);
-        float alpha = clamp(fireDensity * uIntensity * strengthScale, 0.0, 0.96);
+        // High-energy HDR bloom emission
+        float strengthScale = mix(1.75, 2.25, uIsCore);
+        float alpha = clamp(fireDensity * uIntensity * strengthScale, 0.0, 0.98);
         if (alpha < 0.012) discard;
 
-        // White-hot core along the nozzle axis
-        float coreGlow = pow(clamp(rim, 0.0, 1.0), 5.0) * smoothstep(0.45, 1.0, y) * 1.6;
-        col += vec3(1.0, 0.92, 0.78) * coreGlow * uIntensity;
+        // Blazing white-cyan hot filament down center axis
+        float coreGlow = pow(clamp(rim, 0.0, 1.0), 4.5) * smoothstep(0.35, 1.0, y) * (1.85 + machDiamonds * 0.55);
+        col += vec3(0.95, 0.96, 1.0) * coreGlow * uIntensity;
 
-        gl_FragColor = vec4(col * alpha * 1.65, alpha);
+        // Subtle outer fiery ember halo near tip
+        float halo = pow(1.0 - rim, 2.0) * (1.0 - uIsCore) * axialFade * 0.45;
+        col += vec3(1.2, 0.36, 0.04) * halo * uIntensity;
+
+        gl_FragColor = vec4(col * alpha * 1.85, alpha);
       }
     `,
   });

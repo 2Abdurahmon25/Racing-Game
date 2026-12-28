@@ -38,9 +38,13 @@ export interface ModeState {
   driftHoldTimer: number;
   driftTarget: number;
   bestDriftChain: number;
+  // Sprint Race
+  sprintTargetSeconds: number;
   // Outcome metadata
   failedReason: string | null;
 }
+
+export const CHAMPIONSHIP_POINTS = [25, 18, 15, 12, 10, 8];
 
 export interface ModeDefinition {
   id: RaceMode;
@@ -92,6 +96,22 @@ export const RACE_MODES: ModeDefinition[] = [
     defaultLaps: 2,
     allowOpponents: false,
   },
+  {
+    id: 'championship',
+    name: 'Championship',
+    shortTag: '4-ROUND SERIES',
+    description: 'Four distinct circuits, F1-style points standings, one grand champion trophy.',
+    defaultLaps: 2,
+    allowOpponents: true,
+  },
+  {
+    id: 'sprint-race',
+    name: 'Sprint Race',
+    shortTag: 'ONE-LAP DUEL',
+    description: 'Flat-out single-lap shootout against top rivals and a tight target time.',
+    defaultLaps: 1,
+    allowOpponents: true,
+  },
 ];
 
 export function getModeDefinition(mode: RaceMode): ModeDefinition {
@@ -136,6 +156,8 @@ export function createInitialModeState(
     driftHoldTimer: 0,
     driftTarget: driftTargetPerLap * Math.max(1, totalLaps),
     bestDriftChain: 0,
+    sprintTargetSeconds:
+      difficulty === 'rookie' ? 68 : difficulty === 'pro' ? 58 : difficulty === 'ace' ? 51 : 46,
     failedReason: null,
   };
 }

@@ -1,9 +1,12 @@
 import React from 'react';
+import { Camera, Film, Home, Play, RotateCcw, Settings, Wrench } from 'lucide-react';
 
 interface PauseModalProps {
   hasReplay: boolean;
+  cameraPresetLabel?: string;
   onResume: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onRestart: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onCycleCamera?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onEnterPhoto: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onStartReplay: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onOpenGarage: (e: React.MouseEvent<HTMLButtonElement>) => void;
@@ -13,8 +16,10 @@ interface PauseModalProps {
 
 export function PauseModal({
   hasReplay,
+  cameraPresetLabel,
   onResume,
   onRestart,
+  onCycleCamera,
   onEnterPhoto,
   onStartReplay,
   onOpenGarage,
@@ -22,66 +27,91 @@ export function PauseModal({
   onExitToTitle,
 }: PauseModalProps) {
   return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/50 p-4">
-      <div className="forza-panel flex w-full max-w-xs flex-col items-center gap-4 rounded-2xl p-6 text-center">
-        <h2 className="font-hud text-4xl font-extrabold tracking-wide text-[#d8dde8] italic">
-          PAUSED
-        </h2>
-        <div className="flex w-full flex-col gap-2.5">
+    <div className="fixed inset-0 z-20 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
+      <div className="glass-panel-strong animate-glass-in flex w-full max-w-xs flex-col items-center gap-4 rounded-2xl p-6 text-center">
+        <div>
+          <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
+            Salmon Drift v3.5 · Paused
+          </span>
+          <h2 className="font-display mt-0.5 text-3xl font-bold tracking-tight text-white">
+            Paused
+          </h2>
+        </div>
+
+        <div className="flex w-full flex-col gap-2">
           <button
             type="button"
             onClick={onResume}
-            className="forza-btn w-full cursor-pointer rounded-xl bg-[#ff6414] py-3 font-hud text-xl font-extrabold tracking-wider text-[#ece8e1] italic"
+            className="glass-btn-primary font-display flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold tracking-wider uppercase"
           >
-            RESUME
+            <Play className="h-4 w-4 fill-current" />
+            Resume
           </button>
           <button
             type="button"
             onClick={onRestart}
-            className="forza-btn w-full cursor-pointer rounded-xl border border-white/20 bg-white/10 py-2.5 font-hud text-lg font-bold tracking-wider text-[#d8dde8] italic hover:bg-white/20"
+            className="glass-btn flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold"
           >
-            RESTART
+            <RotateCcw className="h-3.5 w-3.5" />
+            Restart Race
           </button>
+
+          {onCycleCamera && (
+            <button
+              type="button"
+              onClick={onCycleCamera}
+              className="glass-btn flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-2 text-xs font-semibold text-cyan-200"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              Camera: {cameraPresetLabel ?? 'Chase'}
+            </button>
+          )}
+
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onEnterPhoto}
-              className="forza-btn cursor-pointer rounded-xl border border-white/20 bg-white/10 py-2 font-hud text-sm font-bold tracking-wider text-cyan-200 italic hover:bg-white/20"
+              className="glass-btn flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold"
             >
-              PHOTO MODE
+              <Camera className="h-3.5 w-3.5 text-slate-300" />
+              Photo
             </button>
             <button
               type="button"
               disabled={!hasReplay}
               onClick={onStartReplay}
-              className="forza-btn cursor-pointer rounded-xl border border-white/20 bg-white/10 py-2 font-hud text-sm font-bold tracking-wider text-amber-200 italic hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-40"
+              className="glass-btn flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40"
             >
-              REPLAY
+              <Film className="h-3.5 w-3.5 text-amber-300" />
+              Replay
             </button>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onOpenGarage}
-              className="forza-btn cursor-pointer rounded-xl border border-white/20 bg-white/10 py-2.5 font-hud text-base font-bold tracking-wider text-amber-300/90 italic hover:bg-white/20"
+              className="glass-btn flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold"
             >
-              3D GARAGE
+              <Wrench className="h-3.5 w-3.5 text-amber-300" />
+              Garage
             </button>
             <button
               type="button"
               data-testid="pause-settings-btn"
               onClick={onOpenSettings}
-              className="forza-btn cursor-pointer rounded-xl border border-white/20 bg-white/10 py-2.5 font-hud text-base font-bold tracking-wider text-slate-200 italic hover:bg-white/20"
+              className="glass-btn flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold"
             >
-              SETTINGS
+              <Settings className="h-3.5 w-3.5 text-slate-300" />
+              Settings
             </button>
           </div>
           <button
             type="button"
             onClick={onExitToTitle}
-            className="forza-btn w-full cursor-pointer rounded-xl border border-white/15 bg-white/5 py-2 font-hud text-base font-bold tracking-wider text-slate-300 italic hover:bg-white/15"
+            className="glass-btn flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-slate-300"
           >
-            CHANGE MAP
+            <Home className="h-3.5 w-3.5" />
+            Main Menu
           </button>
         </div>
       </div>

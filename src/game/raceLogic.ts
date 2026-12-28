@@ -1,4 +1,5 @@
 import { stepAiDriver } from './ai/aiController';
+import { mulberry32 } from './engine/rng';
 import {
   CarId,
   computeEffectiveCarStats,
@@ -78,6 +79,7 @@ export interface RacerState {
   boostFuel: number;    // 0..100
   isBoosting: boolean;
   boostLocked: boolean; // depleted nitro stays locked out until recharged
+  boostSurge: number;   // 0..1 explosive ignition surge pulse
   inWater: boolean;     // driving through a desert oasis river crossing
   wasInWater: boolean;  // previous frame water flag for splash entry burst
   damageLevel: number;  // 0..1 cumulative cosmetic wear/scuff
@@ -85,6 +87,7 @@ export interface RacerState {
   prevGear: number;
   trackIndex: number;
   trackS: number;
+  cachedLateral: number; // cached track lateral offset for fast AI peer checks
   onShortcut: boolean;
   progress: number;     // monotonic race progress (0 at start line, 1 at finish line)
   lapProgress: number;  // 0..1 progress within current lap
@@ -139,6 +142,12 @@ export interface RaceState {
   modeState: ModeState;
   totalLaps: number;
   difficulty: DifficultyLevel;
+  // Race telemetry
+  peakDriftDeg: number;
+  boostTimeSec: number;
+  crashCount: number;
+  speedSum: number;
+  speedSamples: number;
 }
 
 export const DEFAULT_ASSISTS: DrivingAssists = {
@@ -147,11 +156,26 @@ export const DEFAULT_ASSISTS: DrivingAssists = {
   brakingAssist: true,
 };
 
-function getTrackRoadSurface(mapId: string): SurfaceType {
-  if (mapId === 'obsidian-coast' || mapId === 'jade-harbor') return 'damp-asphalt';
-  if (mapId === 'golden-dunes' || mapId === 'amber-mesa') return 'hardpack';
-  if (mapId === 'alpine-circuit') return 'alpine-ice';
-  if (mapId === 'neon-district') return 'neon-wet';
+export function getTrackRoadSurface(mapId: string): SurfaceType {
+  if (
+    mapId === 'obsidian-coast' ||
+    mapId === 'jade-harbor' ||
+    mapId === 'verdant-wasteland' ||
+    mapId === 'pacific-highway' ||
+    mapId === 'redwood-canopy'
+  ) {
+    return 'damp-asphalt';
+  }
+  if (
+    mapId === 'golden-dunes' ||
+    mapId === 'amber-mesa' ||
+    mapId === 'kalahari-desert' ||
+    mapId === 'vermilion-gorge'
+  ) {
+    return 'hardpack';
+  }
+  if (mapId === 'alpine-circuit' || mapId === 'frostveil-tundra') return 'alpine-ice';
+  if (mapId === 'neon-district' || mapId === 'iron-foundry') return 'neon-wet';
   return 'tarmac';
 }
 
@@ -172,11 +196,11 @@ const AI_CONFIGS: Array<{
   skill: number;
   personality: AiPersonality;
 }> = [
-  { id: 'ai-1', name: 'Strada',   carId: 'strada',   color: 0xe62238, startS: 23, lane:  0.0, baseSpeed: 34.6, skill: 0.96, personality: 'aggressive' },
-  { id: 'ai-2', name: 'Phantom',  carId: 'phantom',  color: 0x00c48c, startS: 17, lane:  4.5, baseSpeed: 33.5, skill: 0.92, personality: 'technical' },
-  { id: 'ai-3', name: 'Valkyrie', carId: 'valkyrie', color: 0x1e6bff, startS: 12, lane: -4.5, baseSpeed: 32.4, skill: 0.88, personality: 'defensive' },
-  { id: 'ai-4', name: 'Apex',     carId: 'apex',     color: 0xf5b700, startS:  7, lane:  4.2, baseSpeed: 31.4, skill: 0.84, personality: 'balanced' },
-  { id: 'ai-5', name: 'Viper',    carId: 'strada',   color: 0x7c3aed, startS:  2, lane: -4.2, baseSpeed: 30.3, skill: 0.80, personality: 'beginner' },
+  { id: 'ai-1', name: 'Strada',   carId: 'strada',    color: 0xe62238, startS: 23, lane:  0.0, baseSpeed: 34.8, skill: 0.96, personality: 'aggressive' },
+  { id: 'ai-2', name: 'Phantom',  carId: 'phantom',   color: 0x00c48c, startS: 17, lane:  4.5, baseSpeed: 33.8, skill: 0.93, personality: 'technical' },
+  { id: 'ai-3', name: 'Kestrel',  carId: 'porsche',   color: 0x38bdf8, startS: 12, lane: -4.5, baseSpeed: 32.9, skill: 0.91, personality: 'opportunist' },
+  { id: 'ai-4', name: 'Valkyrie', carId: 'valkyrie',  color: 0x1e6bff, startS:  7, lane:  4.2, baseSpeed: 32.0, skill: 0.87, personality: 'defensive' },
+  { id: 'ai-5', name: 'Viper',    carId: 'challenger',color: 0xf59e0b, startS:  2, lane: -4.2, baseSpeed: 31.1, skill: 0.83, personality: 'balanced' },
 ];
 
 export function speedToMph(speed: number): number {
@@ -269,6 +293,7 @@ export function createInitialRaceState(
       boostFuel: 100,
       isBoosting: false,
       boostLocked: false,
+      boostSurge: 0,
       inWater: false,
       wasInWater: false,
       damageLevel: 0,
@@ -276,6 +301,7 @@ export function createInitialRaceState(
       prevGear: 1,
       trackIndex: nearest.index,
       trackS: cfg.startS,
+      cachedLateral: nearest.lateral,
       onShortcut: false,
       progress: (cfg.startS - 32) / (track.totalLength * totalLaps),
       lapProgress: (cfg.startS - 32) / track.totalLength,
@@ -329,6 +355,7 @@ export function createInitialRaceState(
     boostFuel: 100,
     isBoosting: false,
     boostLocked: false,
+    boostSurge: 0,
     inWater: false,
     wasInWater: false,
     damageLevel: 0,
@@ -336,6 +363,7 @@ export function createInitialRaceState(
     prevGear: 1,
     trackIndex: pNearest.index,
     trackS: wrapDistance(playerStartS, track.totalLength),
+    cachedLateral: pNearest.lateral,
     onShortcut: false,
     progress: (playerStartS - 32) / (track.totalLength * totalLaps),
     lapProgress: (playerStartS - 32) / track.totalLength,
@@ -376,6 +404,11 @@ export function createInitialRaceState(
     ),
     totalLaps,
     difficulty,
+    peakDriftDeg: 0,
+    boostTimeSec: 0,
+    crashCount: 0,
+    speedSum: 0,
+    speedSamples: 0,
   };
 }
 
@@ -408,6 +441,7 @@ function updateProgress(
   const effectiveS = racer.onShortcut && nearSc?.onShortcut ? nearSc.mainS : nearest.s;
   racer.trackIndex = nearest.index;
   racer.trackS = effectiveS;
+  racer.cachedLateral = nearest.lateral;
 
   const finishLineS = 32;
   const rel = wrapDistance(effectiveS - finishLineS, track.totalLength) / track.totalLength;
@@ -464,10 +498,21 @@ function computeSmartAiSteering(
   state: RaceState,
   track: TrackData,
   dt: number,
+  peerViews: Array<{
+    id: string;
+    x: number;
+    z: number;
+    trackIndex: number;
+    trackS: number;
+    speed: number;
+    eliminated: boolean;
+    lateral: number;
+    isPlayer: boolean;
+  }>,
 ): void {
   stepAiDriver({
     racer: r,
-    peers: state.racers,
+    peers: peerViews,
     track,
     destroyedObstacleIds: state.destroyedObstacleIds,
     difficulty: state.difficulty,
@@ -514,6 +559,19 @@ export function stepRace(
   const player = getPlayerRacer(state);
   const prevPos = player.position;
 
+  // Build lightweight cached peer snapshot once per frame to avoid per-AI track lookups
+  const peerViews = state.racers.map((pr) => ({
+    id: pr.id,
+    x: pr.x,
+    z: pr.z,
+    trackIndex: pr.trackIndex,
+    trackS: pr.trackS,
+    speed: pr.speed,
+    eliminated: pr.eliminated,
+    lateral: pr.cachedLateral,
+    isPlayer: pr.isPlayer,
+  }));
+
   for (const r of state.racers) {
     if (r.collisionCooldown > 0) r.collisionCooldown = Math.max(0, r.collisionCooldown - dt);
     if (r.hitFlash > 0) r.hitFlash = Math.max(0, r.hitFlash - dt * 3.5);
@@ -525,6 +583,7 @@ export function stepRace(
         r.vz *= Math.exp(-2.2 * dt);
         r.speed = Math.hypot(r.vx, r.vz);
         r.isBoosting = false;
+        r.boostSurge = 0;
         r.steerInputSmoothed *= Math.exp(-8 * dt);
         r.steerAngle *= Math.exp(-8 * dt);
         r.bodyRoll *= Math.exp(-6 * dt);
@@ -539,6 +598,7 @@ export function stepRace(
         }
 
         const nearForSurf = findNearestTrackPoint(track, r.x, r.z, r.trackIndex);
+        r.cachedLateral = nearForSurf.lateral;
         const nearScSurf = findNearestShortcutPoint(track, r.x, r.z);
         const onScRoad = Boolean(
           nearScSurf &&
@@ -570,6 +630,8 @@ export function stepRace(
           steerInputSmoothed: r.steerInputSmoothed,
           boostFuel: r.boostFuel,
           boostLocked: r.boostLocked,
+          wasBoosting: r.isBoosting,
+          boostSurge: r.boostSurge,
           driftAngle: r.driftAngle,
           trackYawOffset,
           timeSec: state.elapsed,
@@ -581,8 +643,12 @@ export function stepRace(
         r.boostFuel = dyn.boostFuel;
         r.isBoosting = dyn.isBoosting;
         r.boostLocked = dyn.boostLocked;
+        r.boostSurge = dyn.boostSurge;
         r.weightTransfer = dyn.weightTransfer;
-        if (dyn.isBoosting) events.boostActive = true;
+        if (dyn.isBoosting) {
+          events.boostActive = true;
+          state.boostTimeSec += dt;
+        }
 
         r.yaw = normalizeAngle(r.yaw + dyn.yawDelta);
 
@@ -636,7 +702,7 @@ export function stepRace(
       r.speed = Math.hypot(r.vx, r.vz);
       r.isBoosting = false;
     } else {
-      computeSmartAiSteering(r, state, track, dt);
+      computeSmartAiSteering(r, state, track, dt, peerViews);
     }
 
     // Advance world position using true velocity vector (vx, vz)
@@ -693,19 +759,26 @@ export function stepRace(
         r.speed *= offDrag;
       }
 
-      // Keep inside outer canyon corridor
+      // Keep inside outer canyon corridor with glancing slide impulse (no sticky wall snagging)
       const maxLat = SHOULDER_HALF_WIDTH - BUGGY_RADIUS;
       if (absLat > maxLat) {
         const sign = nearCheck.lateral >= 0 ? 1 : -1;
         r.x = nearCheck.x + nearCheck.nx * sign * maxLat;
         r.z = nearCheck.z + nearCheck.nz * sign * maxLat;
-        if (Math.hypot(r.vx, r.vz) > 10) {
-          r.vx *= 0.78;
-          r.vz *= 0.78;
-          r.speed *= 0.78;
+        const vn = r.vx * nearCheck.nx * sign + r.vz * nearCheck.nz * sign;
+        if (vn > 0) {
+          r.vx -= nearCheck.nx * sign * vn * 1.18;
+          r.vz -= nearCheck.nz * sign * vn * 1.18;
+        }
+        const spdNow = Math.hypot(r.vx, r.vz);
+        if (spdNow > 10) {
+          r.vx *= 0.88;
+          r.vz *= 0.88;
+          r.speed *= 0.88;
           if (r.isPlayer && r.collisionCooldown <= 0) {
             events.rockHitIntensity = Math.max(events.rockHitIntensity, 0.5);
             events.destructionHits.push({ x: r.x, z: r.z, kind: 'rock', intensity: 0.5 });
+            state.crashCount += 1;
             r.hitFlash = 0.75;
             r.damageLevel = Math.min(1, r.damageLevel + 0.08);
             r.collisionCooldown = 0.28;
@@ -868,60 +941,81 @@ export function stepRace(
         const dist = Math.sqrt(distSq);
         const nx = dx / dist;
         const nz = dz / dist;
-        const halfPush = (minDist - dist) * 0.5;
+        const halfPush = (minDist - dist) * 0.55;
         a.x -= nx * halfPush;
         a.z -= nz * halfPush;
         b.x += nx * halfPush;
         b.z += nz * halfPush;
 
-        a.bodyRoll += (Math.random() - 0.5) * 0.06;
-        b.bodyRoll += (Math.random() - 0.5) * 0.06;
+        const colRand = mulberry32(((a.x * 31 + b.z * 17 + state.elapsed * 60) | 0) ^ 0x9e3779b9);
+        a.bodyRoll += (colRand() - 0.5) * 0.05;
+        b.bodyRoll += (colRand() - 0.5) * 0.05;
 
-        // --- Real momentum exchange -----------------------------------------
-        // Project both cars' velocity onto the collision normal, then swap the
-        // normal components with restitution. This makes a side-swipe shove the
-        // other car sideways instead of just overlapping and popping apart.
+        // --- Mass-scaled real momentum exchange --------------------------------
+        const massA = getCarSpec(a.carId).massKg;
+        const massB = getCarSpec(b.carId).massKg;
+        const invMassA = 1 / Math.max(600, massA);
+        const invMassB = 1 / Math.max(600, massB);
         const avN = a.vx * nx + a.vz * nz;
         const bvN = b.vx * nx + b.vz * nz;
-        const restitution = 0.42;
-        const combined = (avN - bvN) * (1 + restitution) * 0.5;
-        if (combined > 0) {
-          a.vx -= nx * combined;
-          a.vz -= nz * combined;
-          b.vx += nx * combined;
-          b.vz += nz * combined;
+        const closingVel = avN - bvN;
+        const restitution = 0.38;
+        const impulseMag = (closingVel * (1 + restitution)) / (invMassA + invMassB);
+        if (impulseMag > 0) {
+          a.vx -= nx * impulseMag * invMassA;
+          a.vz -= nz * impulseMag * invMassA;
+          b.vx += nx * impulseMag * invMassB;
+          b.vz += nz * impulseMag * invMassB;
         }
+        const combined = Math.max(0, closingVel * (1 + restitution) * 0.5);
 
-        // Off-centre hits yaw the recipient — a proper "spin out" nudge.
+        // Only apply yaw spin-out nudge on genuine closing impacts gated by cooldown (prevents 60Hz spin-out pileups!)
+        const isAiPair = !a.isPlayer && !b.isPlayer;
+        const canHitFx = a.collisionCooldown <= 0 || b.collisionCooldown <= 0;
         const fx = -Math.sin(a.yaw);
         const fz = -Math.cos(a.yaw);
-        const leverX = dx * fx + dz * fz;
         const leverZ = dx * -fz + dz * fx;
         const lateral = Math.abs(leverZ);
-        if (lateral > 0.4) {
+        if (closingVel > 1.8 && lateral > 0.45 && canHitFx) {
           const spinDir = leverZ > 0 ? 1 : -1;
-          a.yaw = normalizeAngle(a.yaw + spinDir * Math.min(0.16, combined * 0.011));
-          b.yaw = normalizeAngle(b.yaw - spinDir * Math.min(0.16, combined * 0.011));
+          const maxNudge = isAiPair ? 0.045 : 0.12;
+          a.yaw = normalizeAngle(
+            a.yaw + spinDir * Math.min(maxNudge, combined * 0.006 * (massB / Math.max(massA, massB))),
+          );
+          b.yaw = normalizeAngle(
+            b.yaw - spinDir * Math.min(maxNudge, combined * 0.006 * (massA / Math.max(massA, massB))),
+          );
         }
 
-        const relSpeed = Math.abs(avN - bvN) + Math.abs(a.speed - b.speed) + 6;
-        if (relSpeed > 7 && (a.collisionCooldown <= 0 || b.collisionCooldown <= 0)) {
+        // Keep AI scalar speed honest with post-impact world velocity so blocked cars can detect & clear jams
+        if (closingVel > 2.2) {
+          const aFwd = -Math.sin(a.yaw) * a.vx + -Math.cos(a.yaw) * a.vz;
+          const bFwd = -Math.sin(b.yaw) * b.vx + -Math.cos(b.yaw) * b.vz;
+          if (!a.isPlayer) a.speed = Math.max(0, a.speed * 0.55 + Math.max(0, aFwd) * 0.45);
+          if (!b.isPlayer) b.speed = Math.max(0, b.speed * 0.55 + Math.max(0, bFwd) * 0.45);
+        }
+
+        const relSpeed = Math.abs(closingVel) + Math.abs(a.speed - b.speed);
+        if (closingVel > 1.5 && relSpeed > 5.5 && canHitFx) {
           events.destructionHits.push({
             x: (a.x + b.x) * 0.5,
             z: (a.z + b.z) * 0.5,
             kind: 'car',
             intensity: Math.min(1, relSpeed / 24),
           });
-          a.hitFlash = 0.9;
-          b.hitFlash = 0.9;
-          a.damageLevel = Math.min(1, a.damageLevel + 0.07);
-          b.damageLevel = Math.min(1, b.damageLevel + 0.07);
+          a.hitFlash = 0.85;
+          b.hitFlash = 0.85;
+          a.damageLevel = Math.min(1, a.damageLevel + 0.06);
+          b.damageLevel = Math.min(1, b.damageLevel + 0.06);
           a.speed *= 0.94;
           b.speed *= 0.94;
+          if (!a.isPlayer) a.collisionCooldown = Math.max(a.collisionCooldown, 0.28);
+          if (!b.isPlayer) b.collisionCooldown = Math.max(b.collisionCooldown, 0.28);
         }
 
         if ((a.isPlayer || b.isPlayer) && player.collisionCooldown <= 0) {
           events.buggyBump = true;
+          state.crashCount += 1;
           player.collisionCooldown = 0.25;
         }
       }
@@ -934,6 +1028,12 @@ export function stepRace(
   if (mph > state.topSpeedMph) {
     state.topSpeedMph = mph;
   }
+  const driftDeg = Math.abs((player.driftAngle * 180) / Math.PI);
+  if (driftDeg > state.peakDriftDeg) {
+    state.peakDriftDeg = driftDeg;
+  }
+  state.speedSum += mph;
+  state.speedSamples += 1;
 
   if (player.position < prevPos) events.overtakeDir = 1;
   else if (player.position > prevPos) events.overtakeDir = -1;

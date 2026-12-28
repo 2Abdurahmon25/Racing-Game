@@ -1,3 +1,4 @@
+import { mulberry32 } from './engine/rng';
 import { AudioSettings } from './types';
 
 export type EngineProfile = 'v8' | 'rally' | 'v12' | 'proto' | 'ev';
@@ -138,8 +139,9 @@ export class SoundEngine {
       const sampleRate = ctx.sampleRate;
       const buf = ctx.createBuffer(1, sampleRate * 2, sampleRate);
       const data = buf.getChannelData(0);
+      const noiseRand = mulberry32(0x51a5400d);
       for (let i = 0; i < data.length; i++) {
-        data[i] = Math.random() * 2 - 1;
+        data[i] = noiseRand() * 2 - 1;
       }
       this.noiseBuffer = buf;
 

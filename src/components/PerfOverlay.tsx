@@ -11,9 +11,9 @@ export function PerfOverlay({ visible, textRef }: PerfOverlayProps) {
     <div
       ref={textRef}
       data-testid="perf-overlay"
-      className="max-w-[144px] rounded-lg border border-white/15 bg-[#0a0e16]/80 px-2 py-0.5 text-right font-mono text-[10px] font-semibold text-cyan-200 shadow sm:max-w-none sm:px-2.5 sm:py-1 sm:text-[11px]"
+      className="hud-glass max-w-[340px] whitespace-pre-line rounded-lg px-2.5 py-1.5 text-right font-mono text-[10px] leading-snug font-semibold text-cyan-200 sm:max-w-none sm:text-[11px]"
     >
-      60 FPS · 16.6 ms · 0 calls
+      {'60 FPS · 16.6 ms · 0 calls\n0 tris · G 0.0MB · T 0.0MB · 0 inst'}
     </div>
   );
 }

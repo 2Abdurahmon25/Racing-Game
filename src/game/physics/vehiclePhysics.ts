@@ -100,6 +100,7 @@ export interface VehiclePhysicsStepResult {
   isBoosting: boolean;
   boostFuel: number;
   boostLocked: boolean;
+  boostSurge: number;
   steerInputSmoothed: number;
 }
 
@@ -124,6 +125,8 @@ export function computeVehicleDynamicsStep(params: {
   steerInputSmoothed: number;
   boostFuel: number;
   boostLocked?: boolean;
+  wasBoosting?: boolean;
+  boostSurge?: number;
   driftAngle: number;
   trackYawOffset: number; // signed angle between car yaw and road tangent
   timeSec: number;
@@ -183,10 +186,19 @@ export function computeVehicleDynamicsStep(params: {
     params.boostFuel > BOOST_CUTOFF_THRESHOLD &&
     (throttleAmt > 0.1 || prevFwdVel > 4 || fallbackSpeed > 4);
   let boostFuel = params.boostFuel;
+  let boostSurge = params.boostSurge ?? 0;
+  const wasBoosting = params.wasBoosting ?? false;
   if (wantBoost) {
+    if (!wasBoosting) {
+      // Explosive ignition kick when firing a fresh nitro charge
+      boostSurge = Math.min(1, 0.72 + Math.min(0.28, boostFuel / 160));
+    } else {
+      boostSurge = Math.max(0, boostSurge - dt * 2.1);
+    }
     boostFuel = Math.max(0, boostFuel - stats.boostDrain * dt);
     if (boostFuel <= BOOST_CUTOFF_THRESHOLD) boostLocked = true;
   } else {
+    boostSurge = Math.max(0, boostSurge - dt * 5.0);
     boostFuel = Math.min(100, boostFuel + 16.5 * dt);
     if (boostLocked && boostFuel >= BOOST_REARM_THRESHOLD) boostLocked = false;
   }
@@ -263,8 +275,9 @@ export function computeVehicleDynamicsStep(params: {
       ? 1.0
       : Math.max(0.76, 1 - Math.max(0, Math.abs(driftAngle) - 0.18) * 0.55);
 
+  const surgeKick = wantBoost ? 1 + boostSurge * 0.24 : 1;
   const accelRate =
-    (wantBoost ? stats.boostAccel : stats.accel * throttleAmt) *
+    (wantBoost ? stats.boostAccel * surgeKick : stats.accel * throttleAmt) *
     offroadRetention *
     awdTractionBonus *
     effectiveWeatherGrip *
@@ -292,31 +305,36 @@ export function computeVehicleDynamicsStep(params: {
     fwdVel *= Math.exp(-resistDrag * dt);
   }
 
-  // Lateral tire friction with Traction Control & Slip-Angle Drift behavior
+  // Lateral tire friction with smooth Pacejka-inspired slip peak & progressive breakaway
   const steeringEffort = Math.abs(steerInputSmoothed);
+  const absDrift = Math.abs(driftAngle);
   const brakingSlide = assists.brakingAssist ? 0.52 : 0.85;
   const driftTrigger =
-    speedMag > 14 && (steeringEffort > 0.32 || brakeAmt > 0.2)
+    speedMag > 14 && (steeringEffort > 0.3 || brakeAmt > 0.2)
       ? Math.min(1, (speedMag - 14) / 22) * Math.max(steeringEffort, brakeAmt * brakingSlide)
       : 0;
 
+  // Tires peak around ~0.16 rad slip then gracefully fall off so slides feel controllable
+  const slipNorm = Math.min(1.6, absDrift / 0.16);
+  const pacejkaFactor = slipNorm <= 1.0 ? 0.94 + slipNorm * 0.12 : Math.max(0.66, 1.06 - (slipNorm - 1.0) * 0.58);
+
   const tcsGripBoost = assists.tractionControl ? 1.12 : 1.0;
   const baseLatGrip =
-    stats.driftGrip * 2.35 * surf.latGripMult * effectiveWeatherGrip * aeroDownforceGrip * tcsGripBoost;
+    stats.driftGrip * 2.38 * surf.latGripMult * effectiveWeatherGrip * aeroDownforceGrip * tcsGripBoost * pacejkaFactor;
   const slipLatGrip =
-    stats.driftGrip * 0.72 * surf.latGripMult * effectiveWeatherGrip * (assists.tractionControl ? 1.12 : 0.96);
+    stats.driftGrip * 0.7 * surf.latGripMult * effectiveWeatherGrip * (assists.tractionControl ? 1.12 : 0.94);
   const activeLatGrip = baseLatGrip + (slipLatGrip - baseLatGrip) * driftTrigger;
 
   latVel *= Math.exp(-activeLatGrip * dt);
 
   // Suspension pitch, roll, and terrain/curb heave micro-oscillation
   const targetPitch =
-    (wantBoost ? 0.048 : throttleAmt > 0.1 ? 0.022 * throttleAmt : brakeAmt > 0.1 && fwdVel > 1 ? -0.045 * brakeAmt : 0) *
+    (wantBoost ? 0.048 + boostSurge * 0.024 : throttleAmt > 0.1 ? 0.022 * throttleAmt : brakeAmt > 0.1 && fwdVel > 1 ? -0.045 * brakeAmt : 0) *
     (0.85 + stats.suspensionTravel * 0.2) +
     (surface === 'water' && fwdVel > 10 ? 0.032 : 0);
 
   const lateralG = (latVel * 0.013 + steerInputSmoothed * 0.058) * speedFactor * (0.88 + stats.suspensionTravel * 0.18);
-  const targetRoll = Math.max(-0.085, Math.min(0.085, -lateralG));
+  const targetRoll = Math.max(-0.088, Math.min(0.088, -lateralG));
 
   const targetHeave =
     speedMag > 4
@@ -337,6 +355,7 @@ export function computeVehicleDynamicsStep(params: {
     isBoosting: wantBoost,
     boostFuel,
     boostLocked,
+    boostSurge,
     steerInputSmoothed,
   };
 }

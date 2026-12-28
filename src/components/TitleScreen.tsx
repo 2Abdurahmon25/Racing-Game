@@ -1,8 +1,20 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import {
+  Camera,
+  ChevronRight,
+  Compass,
+  Gauge,
+  Infinity as InfinityIcon,
+  Settings,
+  Shuffle,
+  SlidersHorizontal,
+  Trophy,
+  Wrench,
+} from 'lucide-react';
 import { CarSpec } from '../game/cars';
 import { MapConfig, MAP_CATALOG, MapId } from '../game/maps';
 import { RACE_MODES } from '../game/modes/modeManager';
-import { DifficultyLevel, RaceMode, TimeOfDay, WeatherType } from '../game/types';
+import { ChaseCameraPreset, DifficultyLevel, MapBiomeGroup, RaceMode, TimeOfDay, WeatherType } from '../game/types';
 
 interface TitleScreenProps {
   activeMap: MapConfig;
@@ -14,9 +26,11 @@ interface TitleScreenProps {
   selectedDifficulty: DifficultyLevel;
   selectedTimeOfDay: TimeOfDay;
   selectedWeather: WeatherType;
+  cameraPreset?: ChaseCameraPreset;
   randomRoutes: boolean;
   routeVariantLabel: string;
   driverLevel: number;
+  driverTitle?: string;
   credits: number;
   onSelectMap: (mapId: MapId, e: React.MouseEvent<HTMLButtonElement>) => void;
   onSelectMode: (mode: RaceMode, e: React.MouseEvent<HTMLButtonElement>) => void;
@@ -24,6 +38,7 @@ interface TitleScreenProps {
   onSelectDifficulty: (diff: DifficultyLevel, e: React.MouseEvent<HTMLButtonElement>) => void;
   onSelectTimeOfDay: (tod: TimeOfDay, e: React.MouseEvent<HTMLButtonElement>) => void;
   onSelectWeather: (weather: WeatherType, e: React.MouseEvent<HTMLButtonElement>) => void;
+  onSelectCameraPreset?: (preset: ChaseCameraPreset) => void;
   onToggleRandomRoutes: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onRollRoute: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onOpenGarage: (e?: React.MouseEvent<HTMLButtonElement>) => void;
@@ -55,6 +70,56 @@ const WEATHERS: Array<{ id: WeatherType; label: string }> = [
   { id: 'snow', label: 'Snow' },
 ];
 
+const CAM_OPTIONS: Array<{ id: ChaseCameraPreset; label: string }> = [
+  { id: 'chase', label: 'Chase' },
+  { id: 'far', label: 'Far' },
+  { id: 'hood', label: 'Hood' },
+  { id: 'cockpit', label: 'Cockpit' },
+  { id: 'bumper', label: 'Bumper' },
+  { id: 'cinematic', label: 'Cinema' },
+];
+
+const BIOME_FILTERS: Array<{ id: MapBiomeGroup | 'all'; label: string }> = [
+  { id: 'all', label: 'All (18)' },
+  { id: 'desert', label: 'Desert' },
+  { id: 'coastal', label: 'Coast' },
+  { id: 'mountain', label: 'Mountain' },
+  { id: 'forest', label: 'Forest' },
+  { id: 'rural', label: 'Rural' },
+  { id: 'snow', label: 'Snow' },
+  { id: 'urban', label: 'Industrial' },
+];
+
+function getMapBiome(mp: MapConfig): MapBiomeGroup {
+  switch (mp.id) {
+    case 'red-canyon':
+    case 'golden-dunes':
+    case 'amber-mesa':
+    case 'kalahari-desert':
+    case 'vermilion-gorge':
+      return 'desert';
+    case 'obsidian-coast':
+    case 'jade-harbor':
+    case 'pacific-highway':
+      return 'coastal';
+    case 'cloudpeak-pass':
+      return 'mountain';
+    case 'emerald-valley':
+    case 'verdant-wasteland':
+    case 'redwood-canopy':
+      return 'forest';
+    case 'golden-farmland':
+    case 'willow-countryside':
+      return 'rural';
+    case 'alpine-circuit':
+    case 'frostveil-tundra':
+      return 'snow';
+    case 'neon-district':
+    case 'iron-foundry':
+      return 'urban';
+  }
+}
+
 export function TitleScreen({
   activeMap,
   activeSpec,
@@ -65,16 +130,18 @@ export function TitleScreen({
   selectedDifficulty,
   selectedTimeOfDay,
   selectedWeather,
+  cameraPreset = 'chase',
   randomRoutes,
   routeVariantLabel,
   driverLevel,
-  credits,
+  driverTitle = 'Paddock Newcomer',
   onSelectMap,
   onSelectMode,
   onSelectLaps,
   onSelectDifficulty,
   onSelectTimeOfDay,
   onSelectWeather,
+  onSelectCameraPreset,
   onToggleRandomRoutes,
   onRollRoute,
   onOpenGarage,
@@ -82,53 +149,75 @@ export function TitleScreen({
   onOpenSettings,
   onStartRace,
 }: TitleScreenProps) {
+  const [biomeFilter, setBiomeFilter] = useState<MapBiomeGroup | 'all'>('all');
+  const [showEnvControls, setShowEnvControls] = useState(false);
+
   const activeMode = RACE_MODES.find((m) => m.id === selectedMode) ?? RACE_MODES[0];
+  const filteredMaps = useMemo(
+    () =>
+      biomeFilter === 'all'
+        ? MAP_CATALOG
+        : MAP_CATALOG.filter((m) => getMapBiome(m) === biomeFilter),
+    [biomeFilter],
+  );
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
+      {/* Top Floating Brand & Profile Bar */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="font-hud hud-shadow text-3xl leading-none font-extrabold tracking-wide text-[#d8dde8] italic sm:text-5xl">
-            SALMON <span className="text-[#ff6414]">DRIFT</span>
-            <span className="ml-2 align-middle text-sm font-bold tracking-[0.2em] text-amber-300/90 not-italic sm:text-base">
-              V2.2.2
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="font-display hud-shadow text-3xl leading-none font-bold tracking-tight text-white sm:text-5xl">
+              SALMON <span className="text-amber-400">DRIFT</span>
+            </h1>
+            <span className="hud-shadow font-display text-xs font-semibold tracking-[0.2em] text-amber-300/95 uppercase">
+              v3.5
             </span>
-          </h1>
-          <p className="hud-shadow mt-1 truncate text-[11px] font-bold tracking-[0.18em] text-amber-200/90 uppercase sm:text-sm sm:tracking-[0.2em]">
-            {activeMap.name} · {routeVariantLabel} · {activeMap.subtitle}
+          </div>
+          <p className="hud-shadow mt-1.5 flex items-center gap-1.5 truncate text-xs font-medium text-slate-200/90 sm:text-sm">
+            <Compass className="h-3.5 w-3.5 shrink-0 text-amber-400/90" />
+            <span className="truncate">
+              {activeMap.name} · {routeVariantLabel} · {activeMap.surfaceLabel}
+            </span>
           </p>
         </div>
-        <div className="pointer-events-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2">
           <button
             type="button"
             data-testid="open-settings-btn"
             onClick={onOpenSettings}
-            className="forza-btn cursor-pointer rounded-xl border border-white/18 bg-[#0f141e]/85 px-3 py-2 font-hud text-sm font-extrabold tracking-wider text-slate-200 italic hover:border-cyan-300/60 sm:px-3.5 sm:text-base"
+            className="hud-glass flex cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold tracking-wide text-slate-100 backdrop-blur-md transition hover:border-white/30"
           >
-            SETTINGS
+            <Settings className="h-4 w-4 text-slate-200" />
+            <span className="hidden sm:inline">Settings</span>
           </button>
           <button
             type="button"
             data-testid="open-career-btn"
             onClick={onOpenCareer}
-            className="forza-btn cursor-pointer rounded-xl border border-white/18 bg-[#0f141e]/85 px-3 py-1.5 text-right hover:border-amber-300/60 sm:px-3.5 sm:py-2"
+            className="hud-glass flex cursor-pointer items-center gap-2.5 rounded-xl px-3.5 py-2 text-left backdrop-blur-md transition hover:border-white/30"
           >
-            <div className="text-[9px] font-bold tracking-[0.16em] text-amber-300/90 uppercase sm:text-[10px]">
-              LVL {driverLevel} · CAREER
-            </div>
-            <div className="font-hud text-base leading-tight font-extrabold text-[#d8dde8] italic sm:text-lg">
-              {credits.toLocaleString()} CR
+            <Trophy className="h-4 w-4 shrink-0 text-amber-400" />
+            <div>
+              <div className="text-[10px] font-semibold tracking-[0.12em] text-amber-300 uppercase">
+                Lvl {driverLevel} · {driverTitle}
+              </div>
+              <div className="font-display flex items-center gap-1 text-sm leading-tight font-bold text-white">
+                <InfinityIcon className="h-4 w-4 text-cyan-300" />
+                <span>CR</span>
+              </div>
             </div>
           </button>
         </div>
       </div>
 
-      <div className="flex flex-col items-center gap-2">
-        <div className="forza-panel pointer-events-auto flex max-h-[74vh] w-full max-w-6xl flex-col rounded-2xl p-3 sm:max-h-none sm:p-4">
-          <div className="min-h-0 flex-1 overflow-y-auto pr-0.5 sm:overflow-visible sm:pr-0">
-            {/* Event Mode, Laps & Difficulty Row */}
-          <div className="mb-2.5 flex flex-col gap-2 border-b border-white/10 pb-2.5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Race mode">
+      {/* Bottom Liquid-Glass Command Deck */}
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-2">
+        <div className="glass-panel animate-glass-in pointer-events-auto flex max-h-[68vh] w-full flex-col rounded-2xl p-3.5 sm:p-4">
+          {/* Mode Selector (full width, zero clipping) + Controls Strip */}
+          <div className="flex flex-col gap-2 border-b border-white/10 pb-2.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7" role="group" aria-label="Race mode">
               {RACE_MODES.map((m) => {
                 const active = m.id === selectedMode;
                 return (
@@ -137,16 +226,12 @@ export function TitleScreen({
                     type="button"
                     data-testid={`mode-btn-${m.id}`}
                     onClick={(e) => onSelectMode(m.id, e)}
-                    className={`forza-btn cursor-pointer rounded-lg border px-2.5 py-1.5 text-left ${
-                      active
-                        ? 'border-[#ff6414] bg-[#ff6414]/25 text-[#ece8e1]'
-                        : 'border-white/12 bg-white/5 text-slate-300 hover:border-white/30'
+                    className={`min-w-0 cursor-pointer rounded-xl px-2.5 py-1.5 text-left transition-all ${
+                      active ? 'glass-card-active text-white' : 'glass-card text-slate-300 hover:text-white'
                     }`}
                   >
-                    <div className="font-hud text-sm leading-none font-extrabold tracking-wide italic sm:text-base">
-                      {m.name}
-                    </div>
-                    <div className="mt-0.5 text-[9px] font-bold tracking-wider text-amber-300/85 uppercase">
+                    <div className="truncate text-xs leading-tight font-bold">{m.name}</div>
+                    <div className="truncate text-[9px] font-medium tracking-wider text-amber-300/80 uppercase">
                       {m.shortTag}
                     </div>
                   </button>
@@ -154,55 +239,109 @@ export function TitleScreen({
               })}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              {selectedMode !== 'elimination' && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {selectedMode !== 'elimination' && selectedMode !== 'sprint-race' && (
+                  <div className="flex items-center gap-1">
+                    <span className="mr-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                      Laps
+                    </span>
+                    {[1, 2, 3, 5].map((lap) => (
+                      <button
+                        key={lap}
+                        type="button"
+                        data-testid={`laps-btn-${lap}`}
+                        onClick={(e) => onSelectLaps(lap, e)}
+                        className={`font-display h-6.5 min-w-6.5 cursor-pointer rounded-lg px-2 text-[11px] font-bold transition-all ${
+                          selectedLaps === lap ? 'glass-card-active text-amber-200' : 'glass-card text-slate-300'
+                        }`}
+                      >
+                        {lap}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div className="flex items-center gap-1">
-                  <span className="mr-1 text-[10px] font-bold tracking-wider text-slate-300 uppercase">
-                    Laps
+                  <span className="mr-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                    AI
                   </span>
-                  {[1, 2, 3, 5].map((lap) => (
+                  {DIFFICULTIES.map((diff) => (
                     <button
-                      key={lap}
+                      key={diff.id}
                       type="button"
-                      data-testid={`laps-btn-${lap}`}
-                      onClick={(e) => onSelectLaps(lap, e)}
-                      className={`forza-btn h-7 min-w-7 cursor-pointer rounded-md border px-2 text-xs font-extrabold ${
-                        selectedLaps === lap
-                          ? 'border-[#ff6414] bg-[#ff6414]/25 text-[#d8dde8]'
-                          : 'border-white/12 bg-white/5 text-slate-300 hover:border-white/30'
+                      data-testid={`diff-btn-${diff.id}`}
+                      onClick={(e) => onSelectDifficulty(diff.id, e)}
+                      className={`h-6.5 cursor-pointer rounded-lg px-2.5 text-[11px] font-semibold transition-all ${
+                        selectedDifficulty === diff.id
+                          ? 'border border-cyan-300/60 bg-cyan-400/18 text-cyan-100'
+                          : 'glass-card text-slate-300'
                       }`}
                     >
-                      {lap}
+                      {diff.label}
                     </button>
                   ))}
                 </div>
-              )}
+              </div>
 
-              <div className="flex items-center gap-1">
-                <span className="mr-1 text-[10px] font-bold tracking-wider text-slate-300 uppercase">
-                  AI
-                </span>
-                {DIFFICULTIES.map((diff) => (
-                  <button
-                    key={diff.id}
-                    type="button"
-                    data-testid={`diff-btn-${diff.id}`}
-                    onClick={(e) => onSelectDifficulty(diff.id, e)}
-                    className={`forza-btn h-7 cursor-pointer rounded-md border px-2 text-[11px] font-bold uppercase ${
-                      selectedDifficulty === diff.id
-                        ? 'border-amber-300/80 bg-amber-400/20 text-amber-200'
-                        : 'border-white/12 bg-white/5 text-slate-300 hover:border-white/30'
-                    }`}
-                  >
-                    {diff.label}
-                  </button>
-                ))}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="toggle-random-routes-btn"
+                  aria-pressed={randomRoutes}
+                  onClick={onToggleRandomRoutes}
+                  className={`flex h-6.5 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition-all ${
+                    randomRoutes
+                      ? 'border border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                      : 'glass-card text-slate-300'
+                  }`}
+                >
+                  <Shuffle className="h-3 w-3" />
+                  {randomRoutes ? 'Random' : 'Fixed'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="roll-route-btn"
+                  onClick={onRollRoute}
+                  className="glass-btn h-6.5 cursor-pointer rounded-lg px-2.5 text-[11px] font-semibold text-amber-200"
+                >
+                  {routeVariantLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowEnvControls((v) => !v)}
+                  className={`flex h-6.5 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition-all ${
+                    showEnvControls ? 'bg-white/16 text-white' : 'glass-card text-slate-300'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  <span className="hidden sm:inline">Sky &amp; Cam</span>
+                </button>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {MAP_CATALOG.map((mp) => {
+          {/* Biome Filter Bar */}
+          <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5">
+            {BIOME_FILTERS.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setBiomeFilter(b.id)}
+                className={`shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all ${
+                  biomeFilter === b.id
+                    ? 'bg-white/16 text-white'
+                    : 'text-slate-400 hover:bg-white/8 hover:text-slate-200'
+                }`}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+
+          {/* 18-Map Scrollable Grid */}
+          <div className="glass-scroll mt-2.5 grid max-h-[168px] min-h-0 flex-1 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            {filteredMaps.map((mp) => {
               const active = mp.id === selectedMapId;
               return (
                 <button
@@ -210,112 +349,101 @@ export function TitleScreen({
                   type="button"
                   data-testid={`map-btn-${mp.id}`}
                   onClick={(e) => onSelectMap(mp.id, e)}
-                  className={`forza-btn cursor-pointer rounded-xl border px-3 py-2 text-left ${
-                    active
-                      ? 'border-[#ff6414] bg-[#ff6414]/20'
-                      : 'border-white/12 bg-white/5 hover:border-white/35'
+                  className={`cursor-pointer rounded-xl px-2.5 py-2 text-left transition-all ${
+                    active ? 'glass-card-active' : 'glass-card'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[10px] font-bold tracking-wider text-amber-300">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate text-[8.5px] font-semibold tracking-[0.06em] text-amber-300/90 uppercase">
                       {mp.badge}
                     </span>
-                    <span className="shrink-0 text-[10px] font-bold tracking-wider text-slate-300">
+                    <span className="font-display shrink-0 text-[9.5px] font-medium text-slate-400">
                       {mp.lengthLabel}
                     </span>
                   </div>
-                  <div className="font-hud mt-0.5 truncate text-lg leading-tight font-extrabold tracking-wide text-[#d8dde8] italic">
-                    {mp.name}
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-slate-300">{mp.surfaceLabel}</div>
+                  <div className="mt-0.5 truncate text-xs font-bold text-white">{mp.name}</div>
+                  <div className="truncate text-[10px] text-slate-400">{mp.surfaceLabel}</div>
                 </button>
               );
             })}
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Time of day">
-              <span className="mr-1 text-[10px] font-bold tracking-wider text-slate-300 uppercase">
-                Sky
-              </span>
-              {TIMES_OF_DAY.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  data-testid={`tod-btn-${t.id}`}
-                  onClick={(e) => onSelectTimeOfDay(t.id, e)}
-                  className={`forza-btn h-6 cursor-pointer rounded-md border px-2 text-[10px] font-bold uppercase ${
-                    selectedTimeOfDay === t.id
-                      ? 'border-cyan-300/80 bg-cyan-400/20 text-cyan-100'
-                      : 'border-white/12 bg-white/5 text-slate-300 hover:border-white/30'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
+          {/* Expandable Environment & Camera Strip */}
+          {showEnvControls && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/10 pt-2.5">
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Time of day">
+                <span className="mr-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">Sky</span>
+                {TIMES_OF_DAY.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    data-testid={`tod-btn-${t.id}`}
+                    onClick={(e) => onSelectTimeOfDay(t.id, e)}
+                    className={`h-6 cursor-pointer rounded-md px-2 text-[10px] font-semibold ${
+                      selectedTimeOfDay === t.id
+                        ? 'border border-cyan-300/60 bg-cyan-400/20 text-cyan-100'
+                        : 'glass-card text-slate-300'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Weather">
+                <span className="mr-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">Weather</span>
+                {WEATHERS.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    data-testid={`weather-btn-${w.id}`}
+                    onClick={(e) => onSelectWeather(w.id, e)}
+                    className={`h-6 cursor-pointer rounded-md px-2 text-[10px] font-semibold ${
+                      selectedWeather === w.id
+                        ? 'border border-amber-300/60 bg-amber-400/20 text-amber-100'
+                        : 'glass-card text-slate-300'
+                    }`}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+              {onSelectCameraPreset && (
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Camera">
+                  <Camera className="mr-0.5 h-3 w-3 text-slate-400" />
+                  {CAM_OPTIONS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onSelectCameraPreset(c.id)}
+                      className={`h-6 cursor-pointer rounded-md px-2 text-[10px] font-semibold ${
+                        cameraPreset === c.id
+                          ? 'border border-white/40 bg-white/18 text-white'
+                          : 'glass-card text-slate-300'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+          )}
 
-            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Weather">
-              <span className="mr-1 text-[10px] font-bold tracking-wider text-slate-300 uppercase">
-                Weather
-              </span>
-              {WEATHERS.map((w) => (
-                <button
-                  key={w.id}
-                  type="button"
-                  data-testid={`weather-btn-${w.id}`}
-                  onClick={(e) => onSelectWeather(w.id, e)}
-                  className={`forza-btn h-6 cursor-pointer rounded-md border px-2 text-[10px] font-bold uppercase ${
-                    selectedWeather === w.id
-                      ? 'border-amber-300/80 bg-amber-400/20 text-amber-100'
-                      : 'border-white/12 bg-white/5 text-slate-300 hover:border-white/30'
-                  }`}
-                >
-                  {w.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Route variant">
-              <span className="mr-0.5 text-[10px] font-bold tracking-wider text-slate-300 uppercase">
-                Route
-              </span>
-              <button
-                type="button"
-                data-testid="toggle-random-routes-btn"
-                aria-pressed={randomRoutes}
-                onClick={onToggleRandomRoutes}
-                className={`forza-btn h-6 cursor-pointer rounded-md border px-2 text-[10px] font-bold uppercase ${
-                  randomRoutes
-                    ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-100'
-                    : 'border-white/12 bg-white/5 text-slate-300 hover:border-white/30'
-                }`}
-              >
-                {randomRoutes ? 'Random: On' : 'Random: Off'}
-              </button>
-              <button
-                type="button"
-                data-testid="roll-route-btn"
-                onClick={onRollRoute}
-                className="forza-btn h-6 cursor-pointer rounded-md border border-amber-300/60 bg-amber-400/15 px-2 text-[10px] font-bold text-amber-100 uppercase hover:bg-amber-400/25"
-              >
-                Roll · {routeVariantLabel}
-              </button>
-            </div>
-          </div>
-          </div>
-
-          <div className="mt-2.5 flex shrink-0 flex-col gap-2.5 border-t border-white/10 pt-2.5 sm:flex-row sm:items-center sm:justify-between">
+          {/* Footer: Active Car + Garage + Race CTA */}
+          <div className="mt-3 flex shrink-0 flex-col gap-2.5 border-t border-white/10 pt-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
               <span
-                className="h-5 w-5 shrink-0 rounded-full border-2 border-[#d8dde8]/65"
+                className="h-7 w-7 shrink-0 rounded-full border border-white/40 shadow-inner"
                 style={{ backgroundColor: `#${selectedColor.toString(16).padStart(6, '0')}` }}
               />
-              <div>
-                <div className="text-[11px] font-bold tracking-[0.18em] text-amber-300/90 uppercase">
-                  {activeSpec.classLabel} · {activeSpec.drivetrain} · {activeSpec.tagline}
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.14em] text-amber-300/90 uppercase">
+                  <Gauge className="h-3 w-3" />
+                  <span>
+                    {activeSpec.classLabel} · {activeSpec.drivetrain} · {activeSpec.massKg} kg
+                  </span>
                 </div>
-                <div className="font-hud text-lg leading-tight font-extrabold text-[#d8dde8] italic sm:text-xl">
+                <div className="font-display truncate text-lg leading-tight font-bold text-white">
                   {activeSpec.name}
                 </div>
               </div>
@@ -326,24 +454,26 @@ export function TitleScreen({
                 type="button"
                 data-testid="open-garage-btn"
                 onClick={onOpenGarage}
-                className="forza-btn cursor-pointer rounded-xl border border-amber-300/45 bg-amber-400/15 px-5 py-2.5 font-hud text-xl font-extrabold tracking-wider text-amber-200/90 italic hover:bg-amber-400/25"
+                className="glass-btn flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-slate-100"
               >
-                3D GARAGE
+                <Wrench className="h-4 w-4 text-amber-300" />
+                <span>Garage · 25 Cars</span>
               </button>
               <button
                 type="button"
                 data-start="true"
                 onClick={onStartRace}
-                className="forza-btn cursor-pointer rounded-xl bg-[#ff6414] px-8 py-2.5 font-hud text-2xl font-extrabold tracking-wider text-[#ece8e1] italic hover:bg-[#ff7a33]"
+                className="glass-btn-primary font-display flex cursor-pointer items-center gap-1.5 rounded-xl px-7 py-2.5 text-base font-extrabold tracking-wider uppercase"
               >
-                RACE
+                <span>Race</span>
+                <ChevronRight className="h-5 w-5" />
               </button>
             </div>
           </div>
         </div>
 
-        <p className="hud-shadow text-center text-[11px] font-bold tracking-widest text-[#d8dde8]/85 uppercase sm:text-xs">
-          {activeMode.description} · WASD / Arrows Drive · Space Boost · P Pause · R Restart
+        <p className="mx-auto rounded-lg bg-[#090d16]/55 px-3 py-1 text-center text-[11px] font-medium tracking-wide text-slate-200/90">
+          {activeMode.description} · C Camera · P Pause · R Restart
         </p>
       </div>
     </div>
