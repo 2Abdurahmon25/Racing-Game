@@ -40,6 +40,7 @@ export interface ModeState {
   bestDriftChain: number;
   // Sprint Race
   sprintTargetSeconds: number;
+  sprintMedal: 'gold' | 'silver' | 'bronze' | null;
   // Outcome metadata
   failedReason: string | null;
 }
@@ -158,6 +159,7 @@ export function createInitialModeState(
     bestDriftChain: 0,
     sprintTargetSeconds:
       difficulty === 'rookie' ? 68 : difficulty === 'pro' ? 58 : difficulty === 'ace' ? 51 : 46,
+    sprintMedal: null,
     failedReason: null,
   };
 }
@@ -260,6 +262,27 @@ export function stepModeRules(params: {
     }
     ms.currentLapStart = params.elapsed;
     ms.recordingGhost = [];
+
+    if (ms.mode === 'sprint-race') {
+      const par = ms.sprintTargetSeconds;
+      if (params.elapsed <= par * 0.92) {
+        ms.sprintMedal = 'gold';
+        res.playerWonByMode = true;
+      } else if (params.elapsed <= par) {
+        ms.sprintMedal = 'silver';
+        res.playerWonByMode = true;
+      } else if (params.elapsed <= par * 1.08) {
+        ms.sprintMedal = 'bronze';
+        res.playerWonByMode = false;
+        ms.failedReason = null;
+      } else {
+        ms.sprintMedal = null;
+        ms.failedReason = `Missed PAR (${par}s)`;
+        res.playerWonByMode = false;
+      }
+      res.endedByMode = true;
+      return res;
+    }
   }
 
   // Checkpoint Challenge timer & sector gate checks

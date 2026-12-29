@@ -13,6 +13,7 @@ import {
   ModeState,
   stepModeRules,
 } from './modes/modeManager';
+import { TUNING } from './physics/tuning';
 import { computeVehicleDynamicsStep } from './physics/vehiclePhysics';
 import {
   findNearestShortcutPoint,
@@ -40,6 +41,7 @@ export interface InputState {
   left: boolean;
   right: boolean;
   boost: boolean;
+  handbrake?: boolean;
   analogSteer?: number;
   analogThrottle?: number;
   analogBrake?: number;
@@ -91,6 +93,9 @@ export interface RacerState {
   onShortcut: boolean;
   progress: number;     // monotonic race progress (0 at start line, 1 at finish line)
   lapProgress: number;  // 0..1 progress within current lap
+  prevLapProgress?: number; // previous tick lapProgress for wrap direction check
+  wrongWayTimer?: number;   // seconds driving backwards along track tangent
+  offTrackTimer?: number;   // seconds off road shoulder on non-shortcut section
   lapsCompleted: number;
   checkpoint: number;   // 0..4 anti-cheat lap checkpoints
   finished: boolean;
@@ -444,19 +449,27 @@ function updateProgress(
   racer.cachedLateral = nearest.lateral;
 
   const finishLineS = 32;
+  const prevRel = racer.prevLapProgress ?? racer.lapProgress;
   const rel = wrapDistance(effectiveS - finishLineS, track.totalLength) / track.totalLength;
   racer.lapProgress = rel;
+  racer.prevLapProgress = rel;
 
   let lapCompleted = false;
   let finishedRace = false;
 
-  if (racer.checkpoint === 0 && rel > 0.08 && rel < 0.45) {
+  // Detect reverse crossing across finish line (from < 0.1 back to > 0.9) and reset checkpoint chain
+  const wrappedBackward = prevRel < 0.12 && rel > 0.88;
+  const wrappedForward = prevRel > 0.88 && rel < 0.12;
+
+  if (wrappedBackward) {
+    racer.checkpoint = 0;
+  } else if (racer.checkpoint === 0 && rel > 0.08 && rel < 0.45) {
     racer.checkpoint = 1;
   } else if (racer.checkpoint === 1 && rel >= 0.35 && rel < 0.7) {
     racer.checkpoint = 2;
   } else if (racer.checkpoint === 2 && rel >= 0.65 && rel < 0.96) {
     racer.checkpoint = 3;
-  } else if (racer.checkpoint === 3 && rel < 0.15) {
+  } else if (racer.checkpoint === 3 && (wrappedForward || (rel < 0.15 && prevRel > 0.8))) {
     racer.lapsCompleted += 1;
     lapCompleted = true;
     if (racer.lapsCompleted >= totalLaps) {
@@ -469,6 +482,9 @@ function updateProgress(
     } else {
       racer.checkpoint = 0;
     }
+  } else if (racer.checkpoint === 3 && rel < 0.55 && prevRel >= 0.55) {
+    // Drove backwards from checkpoint 3 without wrapping forward across the start/finish line
+    racer.checkpoint = 1;
   }
 
   const lapOffset = racer.checkpoint === 0 && rel > 0.75 && racer.lapsCompleted === 0 ? rel - 1 : rel;
@@ -518,6 +534,7 @@ function computeSmartAiSteering(
     difficulty: state.difficulty,
     elapsed: state.elapsed,
     dt,
+    weatherGripMult: state.weatherGripMult,
   });
 }
 
@@ -819,21 +836,21 @@ export function stepRace(
           r.z = nearCheck.z + nearCheck.nz * sign * maxLat;
           const vn = r.vx * nearCheck.nx * sign + r.vz * nearCheck.nz * sign;
           if (vn > 0) {
-            r.vx -= nearCheck.nx * sign * vn * 1.18;
-            r.vz -= nearCheck.nz * sign * vn * 1.18;
+            r.vx -= nearCheck.nx * sign * vn * TUNING.collision.wallBounceFactor;
+            r.vz -= nearCheck.nz * sign * vn * TUNING.collision.wallBounceFactor;
           }
           const spdNow = Math.hypot(r.vx, r.vz);
           if (spdNow > 10) {
-            r.vx *= 0.88;
-            r.vz *= 0.88;
-            r.speed *= 0.88;
+            r.vx *= TUNING.collision.wallSpeedRetain;
+            r.vz *= TUNING.collision.wallSpeedRetain;
+            r.speed *= TUNING.collision.wallSpeedRetain;
             if (r.isPlayer && r.collisionCooldown <= 0) {
               events.rockHitIntensity = Math.max(events.rockHitIntensity, 0.5);
               events.destructionHits.push({ x: r.x, z: r.z, kind: 'rock', intensity: 0.5 });
               state.crashCount += 1;
               r.hitFlash = 0.75;
               r.damageLevel = Math.min(1, r.damageLevel + 0.08);
-              r.collisionCooldown = 0.28;
+              r.collisionCooldown = TUNING.collision.cooldownSec;
             }
           }
         }
@@ -920,9 +937,13 @@ export function stepRace(
         const impactSpeed = Math.max(Math.abs(r.speed), Math.hypot(r.vx, r.vz));
         const vn = r.vx * nx + r.vz * nz;
         if (vn < 0) {
-          const restitution = col.kind === 'island' ? 1.32 : 1.42;
-          r.vx -= nx * vn * restitution;
-          r.vz -= nz * vn * restitution;
+          // Bounce factor = 1 + e (energy-safe when e <= 1.0)
+          const bounceFactor =
+            col.kind === 'island'
+              ? 1 + Math.min(0.32, TUNING.collision.islandRestitution)
+              : 1 + Math.min(0.42, TUNING.collision.solidRestitution);
+          r.vx -= nx * vn * bounceFactor;
+          r.vz -= nz * vn * bounceFactor;
         }
         const retain = col.kind === 'island' ? 0.86 : 0.72;
         r.vx *= retain;
@@ -941,7 +962,7 @@ export function stepRace(
           state.crashCount += 1;
           r.hitFlash = 0.82;
           r.damageLevel = Math.min(1, r.damageLevel + (col.kind === 'island' ? 0.06 : 0.09));
-          r.collisionCooldown = 0.28;
+          r.collisionCooldown = TUNING.collision.cooldownSec;
         }
       }
     }
@@ -1022,6 +1043,26 @@ export function stepRace(
 
     const progRes = updateProgress(r, track, state.elapsed, state.totalLaps);
     if (r.isPlayer) {
+      // Off-track timer: outside road surface on a non-shortcut section (ignoring roundabouts)
+      const nearPt = findNearestTrackPoint(track, r.x, r.z, r.trackIndex);
+      let inRoundabout = false;
+      for (let ri = 0; ri < track.roundabouts.length; ri++) {
+        const rb = track.roundabouts[ri];
+        const rdx = r.x - rb.x;
+        const rdz = r.z - rb.z;
+        if (rdx * rdx + rdz * rdz <= (rb.outerRadius + 2.0) * (rb.outerRadius + 2.0)) {
+          inRoundabout = true;
+          break;
+        }
+      }
+      const isOffRoad = !r.onShortcut && !inRoundabout && Math.abs(nearPt.lateral) > track.roadHalfWidth + 1.5;
+      r.offTrackTimer = isOffRoad && !r.finished ? (r.offTrackTimer ?? 0) + dt : 0;
+
+      // Wrong-way timer: velocity pointing opposite track tangent
+      const spd = Math.hypot(r.vx, r.vz);
+      const tangentDot = spd > 2.5 ? (r.vx * nearPt.tx + r.vz * nearPt.tz) / spd : 0;
+      r.wrongWayTimer = tangentDot < -0.3 && !r.finished ? (r.wrongWayTimer ?? 0) + dt : 0;
+
       if (progRes.lapCompleted) events.lapCompleted = true;
       if (progRes.finishedRace) {
         events.finishedRace = true;

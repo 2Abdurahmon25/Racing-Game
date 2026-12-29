@@ -102,7 +102,6 @@ import {
   DebrisChunk,
   PUFF_POOL_SIZE,
   PuffParticle,
-  QuarksVfxBridge,
   SKID_POOL_SIZE,
   SkidMark,
   SPARK_POOL_SIZE,
@@ -112,6 +111,11 @@ import {
   VaporSegment,
   VolumetricBlast,
 } from './engine/vfxSystem';
+import {
+  advanceFrameLoop,
+  createFrameLoopState,
+  triggerHitstop,
+} from './engine/frameLoop';
 import {
   AutoQualityController,
   createPostProcessingPipeline,
@@ -142,8 +146,6 @@ import {
   RaceMode,
   ReplayCameraAngle,
   SpoilerStyle,
-  TimeOfDay,
-  WeatherType,
   WheelStyle,
   WindowTint,
 } from './types';
@@ -277,14 +279,6 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-function addUv2(geo: THREE.BufferGeometry): void {
-  const uv = geo.getAttribute('uv');
-  if (uv) {
-    geo.setAttribute('uv2', uv.clone());
-  }
-}
-
-
 export class DesertRaceEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
@@ -302,7 +296,6 @@ export class DesertRaceEngine {
   private postFx: PostFxHandle | null = null;
   private qualityPref: GraphicsQuality = 'auto';
   private qualityController: AutoQualityController;
-  private quarksVfx: QuarksVfxBridge;
   private devTools: DevToolsHandle | null = null;
   private physicsBackend: PhysicsBackend = createPhysicsBackend('standard');
   private physicsBackendKind: PhysicsBackendKind = 'standard';
@@ -473,7 +466,9 @@ export class DesertRaceEngine {
 
   private frameId = 0;
   private lastTime = 0;
-  private fixedAccumulator = 0;
+  private frameLoop = createFrameLoopState();
+  private rearViewHeld = false;
+  private envMapTarget: THREE.WebGLRenderTarget | null = null;
   private hudTimer = 0;
   private puffTimer = 0;
   private skidTimer = 0;
@@ -581,13 +576,16 @@ export class DesertRaceEngine {
     this.renderer.domElement.addEventListener('pointerdown', () => {
       this.focusGame();
     });
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envScene = createSoftAutoEnvScene();
-    this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    this.envMapTarget = pmrem.fromScene(envScene, 0.04);
+    this.scene.environment = this.envMapTarget.texture;
     this.scene.environmentIntensity = 0.72;
     disposeObject3DTree(envScene);
     pmrem.dispose();
@@ -866,8 +864,6 @@ export class DesertRaceEngine {
     this.explosionLight = new THREE.PointLight(0xff7b1c, 0, 52, 1.35);
     this.explosionLight.position.set(0, 3, 0);
     this.scene.add(this.explosionLight);
-
-    this.quarksVfx = new QuarksVfxBridge(this.scene, this.isSoftwareGl ? 'mobile' : 'desktop');
 
     if (!this.isSoftwareGl) {
       this.postFx = createPostProcessingPipeline(
@@ -1215,17 +1211,26 @@ export class DesertRaceEngine {
     if (tier === 'high') {
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
       this.sunLight.castShadow = !this.isSoftwareGl;
-      this.sunLight.shadow.mapSize.set(2048, 2048);
-      this.quarksVfx.setProfile('desktop');
+      if (this.sunLight.shadow.mapSize.x !== 2048) {
+        this.sunLight.shadow.mapSize.set(2048, 2048);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
     } else if (tier === 'medium') {
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
       this.sunLight.castShadow = !this.isSoftwareGl;
-      this.sunLight.shadow.mapSize.set(1024, 1024);
-      this.quarksVfx.setProfile('desktop');
+      if (this.sunLight.shadow.mapSize.x !== 1024) {
+        this.sunLight.shadow.mapSize.set(1024, 1024);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
     } else {
       this.renderer.setPixelRatio(1);
       this.sunLight.castShadow = false;
-      this.quarksVfx.setProfile('mobile');
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
     }
     this.postFx?.setQuality(tier);
     this.worldGroup.traverse((obj) => {
@@ -1640,10 +1645,12 @@ export class DesertRaceEngine {
       document.body.dataset.state = 'paused';
       this.clearInputs();
       this.sound.updateEngine(0, false, false);
+      this.sound.suspend();
       this.callbacks.onPhaseChange('paused');
     } else if (this.state.phase === 'paused') {
       this.state.phase = 'playing';
       document.body.dataset.state = 'playing';
+      this.sound.resume();
       this.lastTime = performance.now();
       this.callbacks.onPhaseChange('playing');
     }
@@ -1868,7 +1875,8 @@ export class DesertRaceEngine {
       },
     );
     this.playerHeavyCrashCount = 0;
-    this.fixedAccumulator = 0;
+    this.frameLoop.accumulator = 0;
+    this.frameLoop.hitstopTimer = 0;
     this.countdownRemaining = 0;
     this.lastCountdownInt = 0;
     this.goBannerTimer = 0;
@@ -1930,6 +1938,10 @@ export class DesertRaceEngine {
     this.input.left = this.keyInput.left || this.touchInput.left || this.gamepadInput.left;
     this.input.right = this.keyInput.right || this.touchInput.right || this.gamepadInput.right;
     this.input.boost = this.keyInput.boost || this.touchInput.boost || this.gamepadInput.boost;
+    this.input.handbrake = Boolean(this.keyInput.handbrake || this.touchInput.handbrake || this.gamepadInput.handbrake);
+    this.input.analogSteer = this.gamepadInput.analogSteer;
+    this.input.analogThrottle = this.gamepadInput.analogThrottle;
+    this.input.analogBrake = this.gamepadInput.analogBrake;
   }
 
   private clearInputs(): void {
@@ -1938,16 +1950,23 @@ export class DesertRaceEngine {
     this.keyInput.left = false;
     this.keyInput.right = false;
     this.keyInput.boost = false;
+    this.keyInput.handbrake = false;
     this.touchInput.forward = false;
     this.touchInput.backward = false;
     this.touchInput.left = false;
     this.touchInput.right = false;
     this.touchInput.boost = false;
+    this.touchInput.handbrake = false;
     this.gamepadInput.forward = false;
     this.gamepadInput.backward = false;
     this.gamepadInput.left = false;
     this.gamepadInput.right = false;
     this.gamepadInput.boost = false;
+    this.gamepadInput.handbrake = false;
+    this.gamepadInput.analogSteer = undefined;
+    this.gamepadInput.analogThrottle = undefined;
+    this.gamepadInput.analogBrake = undefined;
+    this.rearViewHeld = false;
     this.syncMergedInput();
   }
 
@@ -2025,43 +2044,49 @@ export class DesertRaceEngine {
     }
 
     if (this.state.phase === 'photo') {
-      if (code === 'Escape') this.exitPhotoMode();
+      if (!e.repeat && code === 'Escape') this.exitPhotoMode();
       return;
     }
     if (this.state.phase === 'replay') {
+      if (e.repeat) return;
       if (code === 'Escape') this.stopReplay();
       else if (code === 'Space') this.replayPlaying = !this.replayPlaying;
       return;
     }
     if (this.state.phase === 'title' || this.state.phase === 'garage') {
+      if (e.repeat) return;
       if (code === 'Enter' || code === 'Space') this.startRace();
       else if (code === 'Escape' && this.state.phase === 'garage') this.closeGarage();
       return;
     }
     if (this.state.phase === 'gameover') {
-      if (code === 'Enter' || code === 'Space' || code === 'KeyR') this.restartRace();
+      if (!e.repeat && (code === 'Enter' || code === 'Space' || code === 'KeyR')) this.restartRace();
       return;
     }
     if (this.state.phase === 'playing' && this.countdownRemaining > 0) {
-      if (code === 'Space' || code === 'Enter') {
+      if (!e.repeat && (code === 'Space' || code === 'Enter')) {
         this.skipCountdown();
         return;
       }
     }
-    if (code === this.keyBindings.pause || code === 'Escape' || code === 'KeyP') {
+    if (!e.repeat && (code === this.keyBindings.pause || code === 'Escape' || code === 'KeyP')) {
       this.togglePause();
       return;
     }
-    if (code === this.keyBindings.restart) {
+    if (!e.repeat && code === this.keyBindings.restart) {
       this.restartRace();
       return;
     }
-    if (code === this.keyBindings.cameraCycle) {
+    if (!e.repeat && code === this.keyBindings.cameraCycle) {
       this.cycleCameraPreset();
       return;
     }
-    if (code === 'KeyM') {
+    if (!e.repeat && code === 'KeyM') {
       this.toggleMute();
+      return;
+    }
+    if (!e.repeat && code === 'Backspace' && this.state.phase === 'playing') {
+      this.recoverPlayer();
       return;
     }
 
@@ -2070,6 +2095,8 @@ export class DesertRaceEngine {
     if (code === this.keyBindings.steerLeft || code === 'ArrowLeft') this.keyInput.left = true;
     if (code === this.keyBindings.steerRight || code === 'ArrowRight') this.keyInput.right = true;
     if (code === this.keyBindings.boost) this.keyInput.boost = true;
+    if (code === 'ShiftLeft' || code === 'ShiftRight') this.keyInput.handbrake = true;
+    if (code === 'KeyV') this.rearViewHeld = true;
     this.syncMergedInput();
   };
 
@@ -2080,16 +2107,42 @@ export class DesertRaceEngine {
     if (code === this.keyBindings.steerLeft || code === 'ArrowLeft') this.keyInput.left = false;
     if (code === this.keyBindings.steerRight || code === 'ArrowRight') this.keyInput.right = false;
     if (code === this.keyBindings.boost) this.keyInput.boost = false;
+    if (code === 'ShiftLeft' || code === 'ShiftRight') this.keyInput.handbrake = false;
+    if (code === 'KeyV') this.rearViewHeld = false;
     this.syncMergedInput();
+  };
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.clearInputs();
+    if (this.state.phase === 'playing') {
+      this.togglePause();
+    }
+  };
+
+  private handleContextRestored = (): void => {
+    if (this.disposed) return;
+    this.sunLight.shadow.map?.dispose();
+    this.sunLight.shadow.map = null;
+    this.renderer.shadowMap.needsUpdate = true;
   };
 
   private handleBlur = (): void => {
     this.isDraggingOrbit = false;
     this.clearInputs();
+    if (this.state.phase === 'playing') {
+      this.togglePause();
+    }
   };
 
   private handleVisibility = (): void => {
-    if (document.hidden) this.clearInputs();
+    if (document.hidden) {
+      this.clearInputs();
+      if (this.state.phase === 'playing') {
+        this.togglePause();
+      }
+      this.sound.suspend();
+    }
   };
 
   private spawnPuff(
@@ -2608,8 +2661,14 @@ export class DesertRaceEngine {
       const baseFovOffset = this.cameraFovBase - 62;
       const surgeFov = p.isBoosting ? 9.5 + p.boostSurge * 4.5 : 0;
 
-      // 6 distinct camera perspectives with smooth critically-damped transitions
-      if (this.chaseCameraPreset === 'hood') {
+      // 6 distinct camera perspectives with smooth critically-damped transitions (plus KeyV hold rear-view)
+      if (this.rearViewHeld && this.state.phase === 'playing') {
+        const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
+        this._desiredPos.set(p.x + carFx * 9.8, 3.8 + p.bodyHeave * 0.5, p.z + carFz * 9.8);
+        this._desiredLook.set(p.x - carFx * 20, 1.5, p.z - carFz * 20);
+        this.camBankAngle *= Math.exp(-10 * dt);
+        targetFov = 62 + baseFovOffset + Math.min(1, speedNorm) * 5.0;
+      } else if (this.chaseCameraPreset === 'hood') {
         const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
         this._desiredPos.set(p.x + carFx * 0.9, 1.46 + p.bodyHeave, p.z + carFz * 0.9);
         this._desiredLook.set(p.x + carFx * 24, 1.32, p.z + carFz * 24);
@@ -2882,9 +2941,11 @@ export class DesertRaceEngine {
         driftTarget: ms.driftTarget,
         countdownRemaining: this.countdownRemaining,
         shortcutActive: p.onShortcut,
-        offTrackWarning: p.surface === 'sand',
+        offTrackWarning: (p.offTrackTimer ?? 0) >= 1.0,
+        wrongWayWarning: (p.wrongWayTimer ?? 0) >= 1.5,
         surface: p.surface,
         sprintTargetSeconds: ms.sprintTargetSeconds,
+        sprintMedal: ms.sprintMedal,
       },
     });
   }
@@ -2929,9 +2990,16 @@ export class DesertRaceEngine {
     this.gamepadInput.left = gpSample.input.left;
     this.gamepadInput.right = gpSample.input.right;
     this.gamepadInput.boost = gpSample.input.boost;
+    this.gamepadInput.handbrake = Boolean(gpSample.input.handbrake);
+    this.gamepadInput.analogSteer = gpSample.input.analogSteer;
+    this.gamepadInput.analogThrottle = gpSample.input.analogThrottle;
+    this.gamepadInput.analogBrake = gpSample.input.analogBrake;
     this.syncMergedInput();
     if (gpSample.pauseJustPressed && (this.state.phase === 'playing' || this.state.phase === 'paused')) {
       this.togglePause();
+    }
+    if (gpSample.resetJustPressed && this.state.phase === 'playing') {
+      this.recoverPlayer();
     }
 
     if (this.waterSplashPulse > 0) {
@@ -3017,23 +3085,37 @@ export class DesertRaceEngine {
       p.isBoosting = false;
     } else if (this.state.phase === 'playing') {
       const simStart = performance.now();
-      const FIXED_DT = 1 / 60;
-      let simScale = 1.0;
-      if (this.hitstopTimer > 0) {
-        this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
-        simScale = 0.22; // Punchy brief slow-motion shatter impact feel!
-      }
-      this.fixedAccumulator = Math.min(0.1, this.fixedAccumulator + dt * simScale);
-      if (this.fixedAccumulator < FIXED_DT) {
-        // Ensure smooth progression even on high-refresh displays
-        this.fixedAccumulator = FIXED_DT;
-      }
-      let ev = stepRace(this.state, this.track, this.input, FIXED_DT);
-      this.fixedAccumulator = Math.max(0, this.fixedAccumulator - FIXED_DT);
-      while (this.fixedAccumulator >= FIXED_DT && !ev.finishedRace) {
-        const subEv = stepRace(this.state, this.track, this.input, FIXED_DT);
-        this.fixedAccumulator -= FIXED_DT;
+      this.frameLoop.hitstopTimer = this.hitstopTimer;
+      const loopRes = advanceFrameLoop(this.frameLoop, dt);
+      this.hitstopTimer = this.frameLoop.hitstopTimer;
+
+      const ev = {
+        rockHitIntensity: 0,
+        blockadeHitIntensity: 0,
+        buggyBump: false,
+        inWater: false,
+        enteredWater: false,
+        waterSpeedNorm: 0,
+        driftIntensity: 0,
+        gearShiftUp: false,
+        overtakeDir: 0 as -1 | 0 | 1,
+        lapCompleted: false,
+        checkpointPassed: false,
+        eliminatedRacerId: null as string | null,
+        driftBanked: 0,
+        driftLost: false,
+        finishedRace: false,
+        boostActive: false,
+        destroyedBlockades: [] as number[],
+        destroyedObstacles: [] as number[],
+        destructionHits: [] as Array<{ x: number; z: number; kind: 'blockade' | 'rock' | 'car'; intensity: number; vx?: number; vz?: number }>,
+      };
+
+      for (let stepIdx = 0; stepIdx < loopRes.steps && !ev.finishedRace; stepIdx++) {
+        const subEv = stepRace(this.state, this.track, this.input, loopRes.simDt);
+        ev.inWater = ev.inWater || subEv.inWater;
         ev.enteredWater = ev.enteredWater || subEv.enteredWater;
+        ev.waterSpeedNorm = Math.max(ev.waterSpeedNorm, subEv.waterSpeedNorm);
         ev.rockHitIntensity = Math.max(ev.rockHitIntensity, subEv.rockHitIntensity);
         ev.blockadeHitIntensity = Math.max(ev.blockadeHitIntensity, subEv.blockadeHitIntensity);
         ev.buggyBump = ev.buggyBump || subEv.buggyBump;
@@ -3045,6 +3127,7 @@ export class DesertRaceEngine {
         ev.checkpointPassed = ev.checkpointPassed || subEv.checkpointPassed;
         ev.driftBanked += subEv.driftBanked;
         ev.driftLost = ev.driftLost || subEv.driftLost;
+        ev.boostActive = ev.boostActive || subEv.boostActive;
         for (const bid of subEv.destroyedBlockades) ev.destroyedBlockades.push(bid);
         for (const oid of subEv.destroyedObstacles) ev.destroyedObstacles.push(oid);
         for (const dh of subEv.destructionHits) ev.destructionHits.push(dh);
@@ -3065,12 +3148,14 @@ export class DesertRaceEngine {
       }
 
       this.replayRecorder.record(this.state.elapsed, this.state.racers);
+      const { rpmNorm } = computeGearFromMph(speedToMph(p.speed));
       this.sound.updateEngine(
-        Math.abs(p.speed) / NORMAL_MAX_SPEED,
+        rpmNorm,
         p.isBoosting,
         true,
         ev.driftIntensity,
         p.inWater,
+        p.surface,
       );
 
       if (ev.gearShiftUp) {
@@ -3086,7 +3171,8 @@ export class DesertRaceEngine {
           this.spawnVolumetricBlast(mesh.position.x, 1.1, mesh.position.z, true, 1.25, p.vx, p.vz);
           this.spawnVolumetricBlast(mesh.position.x + 1.1, 1.4, mesh.position.z - 0.8, false, 1.1, p.vx, p.vz);
           this.spawnSparkBurst(mesh.position.x, 1.0, mesh.position.z, 18, p.vx, p.vz);
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+          triggerHitstop(this.frameLoop, 0.065);
+          this.hitstopTimer = this.frameLoop.hitstopTimer;
           this.gearShiftKick = Math.max(this.gearShiftKick, 0.85);
         }
       }
@@ -3097,7 +3183,8 @@ export class DesertRaceEngine {
           this.spawnDebrisBurst(handle.x, handle.z, 'rock', 12);
           this.spawnVolumetricBlast(handle.x, 0.95, handle.z, false, 1.15, p.vx, p.vz);
           this.spawnSparkBurst(handle.x, 0.85, handle.z, 12, p.vx, p.vz);
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.036);
+          triggerHitstop(this.frameLoop, 0.055);
+          this.hitstopTimer = this.frameLoop.hitstopTimer;
         }
       }
 
@@ -3592,7 +3679,7 @@ export class DesertRaceEngine {
       this.lodManager.update(this.camera.position);
     }
 
-    this.quarksVfx.update(dt);
+
     this.devTools?.update();
     if (this.physicsBackendKind === 'jolt-wasm' && this.physicsBackend.isReady()) {
       for (const r of this.state.racers) {
@@ -3728,6 +3815,8 @@ export class DesertRaceEngine {
     clearTimeout(this.frameId);
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('webglcontextlost', this.handleContextLost);
+    dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('wheel', this.handleWheel);
@@ -3740,14 +3829,16 @@ export class DesertRaceEngine {
     disposeObject3DTree(this.scene, this.protectedTextures, protectedMats);
     disposeObject3DTree(this.fogOverlayScene, this.protectedTextures, protectedMats);
     this.fogRT.dispose();
+    this.envMapTarget?.dispose();
+    this.envMapTarget = null;
     sharedMaterialPool.disposeAll();
-    this.quarksVfx.dispose();
     this.devTools?.dispose();
     disposePhysicsResource(this.physicsBackend);
     this.sound.dispose();
     this.textures.disposeAll();
     this.postFx?.dispose();
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);
     }

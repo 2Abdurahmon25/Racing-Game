@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Camera, Film, Home, Play, RotateCcw, Settings, Wrench } from 'lucide-react';
+import { useModalFocus } from '../hooks/useModalFocus';
 
 interface PauseModalProps {
   hasReplay: boolean;
@@ -26,12 +27,25 @@ export function PauseModal({
   onOpenSettings,
   onExitToTitle,
 }: PauseModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocus(dialogRef, {
+    initialFocusSelector: '[data-resume="true"]',
+    onClose: () => onResume({} as React.MouseEvent<HTMLButtonElement>),
+  });
+
   return (
     <div className="fixed inset-0 z-20 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
-      <div className="glass-panel-strong animate-glass-in flex w-full max-w-xs flex-col items-center gap-4 rounded-2xl p-6 text-center">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Game Paused"
+        tabIndex={-1}
+        className="glass-panel-strong animate-glass-in flex w-full max-w-xs flex-col items-center gap-4 select-text rounded-2xl p-6 text-center"
+      >
         <div>
-          <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
-            Salmon Drift v4.5 · Paused
+          <span className="text-xs font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
+            Salmon Drift v5.0 · Paused
           </span>
           <h2 className="font-display mt-0.5 text-3xl font-bold tracking-tight text-white">
             Paused
@@ -41,6 +55,7 @@ export function PauseModal({
         <div className="flex w-full flex-col gap-2">
           <button
             type="button"
+            data-resume="true"
             onClick={onResume}
             className="glass-btn-primary font-display flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-extrabold tracking-wider uppercase"
           >

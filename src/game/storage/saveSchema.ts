@@ -5,6 +5,7 @@ import {
   getCarSpec,
   INFINITE_CREDITS,
 } from '../cars';
+import { MAP_CATALOG } from '../maps';
 import { GhostFrame } from '../modes/modeManager';
 import {
   CarId,
@@ -72,26 +73,7 @@ export interface SaveDataV2 {
 }
 
 const VALID_CAR_IDS: CarId[] = CAR_CATALOG.map((c) => c.id);
-const VALID_MAP_IDS: MapId[] = [
-  'red-canyon',
-  'obsidian-coast',
-  'golden-dunes',
-  'alpine-circuit',
-  'neon-district',
-  'emerald-valley',
-  'amber-mesa',
-  'jade-harbor',
-  'kalahari-desert',
-  'verdant-wasteland',
-  'golden-farmland',
-  'cloudpeak-pass',
-  'pacific-highway',
-  'redwood-canopy',
-  'vermilion-gorge',
-  'frostveil-tundra',
-  'iron-foundry',
-  'willow-countryside',
-];
+export const VALID_MAP_IDS: MapId[] = MAP_CATALOG.map((m) => m.id);
 const VALID_RIMS: RimFinishId[] = ['silver', 'gold', 'carbon'];
 const VALID_WHEEL_STYLES: WheelStyle[] = ['y-spoke', '5-spoke', 'multi-mesh', 'deep-dish', 'turbofan', 'aero-disc'];
 const VALID_PAINT_FINISHES: PaintFinish[] = ['metallic', 'gloss', 'matte', 'satin'];

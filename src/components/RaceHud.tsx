@@ -41,6 +41,8 @@ export interface HudDomRefs {
   countdownOverlayRef: React.RefObject<HTMLDivElement | null>;
   countdownTextRef: React.RefObject<HTMLSpanElement | null>;
   shortcutBadgeRef: React.RefObject<HTMLDivElement | null>;
+  offTrackBadgeRef?: React.RefObject<HTMLDivElement | null>;
+  wrongWayBadgeRef?: React.RefObject<HTMLDivElement | null>;
   minimapRef: React.RefObject<MinimapHandle | null>;
   perfTextRef: React.RefObject<HTMLDivElement | null>;
   shiftLedRefs: React.RefObject<Array<HTMLSpanElement | null>>;
@@ -87,7 +89,7 @@ function getRpmSegmentColor(idx: number): string {
   return '#ef4444'; // redline
 }
 
-export function RaceHud({
+export const RaceHud = React.memo(function RaceHud({
   phase,
   activeMap,
   routeVariantLabel,
@@ -194,27 +196,27 @@ export function RaceHud({
               {/* Populated live via DOM updates in App.tsx */}
             </div>
 
-            {/* Subtle active drift chip (optional compact callout) */}
+            {/* Active drift chip */}
             <div
               ref={refs.driftBadgeRef}
-              className="mt-1.5 hidden w-fit items-baseline gap-1.5 rounded-md border border-orange-400/40 bg-[#1b222e]/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-orange-300 uppercase transition-opacity duration-100"
+              className="mt-1.5 flex w-fit items-baseline gap-1.5 rounded-md border border-orange-400/40 bg-[#1b222e]/85 px-2.5 py-1 text-xs font-bold tracking-wider text-orange-300 uppercase transition-opacity duration-100"
               style={{ opacity: 0 }}
             >
               <span>Drift</span>
-              <span ref={refs.driftDegRef} className="font-display text-xs font-extrabold text-white">
+              <span ref={refs.driftDegRef} className="font-display text-sm font-extrabold text-white">
                 0°
               </span>
             </div>
           </div>
 
           {/* Top-Center: Wide Lap Timer Card + Track Progress Bar */}
-          <div className="pointer-events-none absolute top-0 left-1/2 hidden -translate-x-1/2 flex-col items-center md:flex">
-            <div className="flex w-[360px] flex-col items-center rounded-xl border border-white/16 bg-[#1b222e]/84 px-6 pt-2 pb-2.5 shadow-[0_12px_34px_rgba(0,0,0,0.46)] backdrop-blur-md lg:w-[404px]">
+          <div className="pointer-events-none absolute top-0 left-1/2 hidden -translate-x-1/2 flex-col items-center sm:flex">
+            <div className="flex w-[320px] flex-col items-center rounded-xl border border-white/16 bg-[#1b222e]/84 px-5 pt-2 pb-2.5 shadow-[0_12px_34px_rgba(0,0,0,0.46)] backdrop-blur-md lg:w-[404px]">
               <div className="relative flex items-baseline justify-center">
                 <span
                   ref={refs.modePrimaryRef}
                   data-testid="hud-mode-primary"
-                  className="font-display text-[38px] leading-none font-extrabold tracking-tight text-white tabular-nums lg:text-[42px]"
+                  className="font-display text-[36px] leading-none font-extrabold tracking-tight text-white tabular-nums lg:text-[42px]"
                 >
                   0:00.000
                 </span>
@@ -227,8 +229,9 @@ export function RaceHud({
                 </span>
               </div>
 
-              <div className="mt-1 flex items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] text-slate-300/90 uppercase">
-                <span ref={refs.modeLabelRef} className="sr-only">LAP TIME</span>
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5 text-xs font-bold tracking-[0.08em] text-slate-300/90 uppercase">
+                <span ref={refs.modeLabelRef} className="text-amber-300">LAP TIME</span>
+                <span className="text-white/35">·</span>
                 <span>{activeMap.name}</span>
                 {routeVariantLabel && (
                   <>
@@ -241,7 +244,10 @@ export function RaceHud({
                   LAP <span ref={refs.centerLapValRef} className="text-white">1/1</span>
                 </span>
               </div>
-              <span ref={refs.modeSecondaryRef} className="hidden" />
+              <span
+                ref={refs.modeSecondaryRef}
+                className="font-display mt-0.5 text-xs font-semibold tracking-wider text-cyan-200 uppercase empty:hidden"
+              />
 
               {/* Embedded Sector Progress Track Bar with Orange Arrowhead */}
               <div className="relative mt-2.5 h-3 w-full">
@@ -277,15 +283,30 @@ export function RaceHud({
             {/* Contextual floating alerts */}
             <div className="mt-1.5 flex flex-col items-center gap-1">
               <div
+                ref={refs.wrongWayBadgeRef}
+                role="alert"
+                className="rounded-md border border-rose-400/70 bg-rose-950/90 px-3.5 py-1 whitespace-nowrap text-xs font-extrabold tracking-[0.16em] text-rose-200 uppercase transition-opacity duration-150"
+                style={{ opacity: 0, visibility: 'hidden' }}
+              >
+                Wrong Way
+              </div>
+              <div
+                ref={refs.offTrackBadgeRef}
+                className="rounded-md border border-amber-400/60 bg-amber-950/90 px-3 py-0.5 whitespace-nowrap text-xs font-bold tracking-[0.14em] text-amber-200 uppercase transition-opacity duration-150"
+                style={{ opacity: 0, visibility: 'hidden' }}
+              >
+                Off Track
+              </div>
+              <div
                 ref={refs.waterBadgeRef}
-                className="rounded-md border border-cyan-300/40 bg-[#0d1926]/85 px-3 py-0.5 whitespace-nowrap text-[10px] font-bold tracking-[0.16em] text-cyan-200 uppercase transition-opacity duration-150"
+                className="rounded-md border border-cyan-300/40 bg-[#0d1926]/85 px-3 py-0.5 whitespace-nowrap text-xs font-bold tracking-[0.16em] text-cyan-200 uppercase transition-opacity duration-150"
                 style={{ opacity: 0, visibility: 'hidden' }}
               >
                 Hydroplane Surge
               </div>
               <div
                 ref={refs.shortcutBadgeRef}
-                className="rounded-md border border-orange-300/45 bg-[#20140d]/85 px-3 py-0.5 whitespace-nowrap text-[10px] font-bold tracking-[0.16em] text-orange-300 uppercase transition-opacity duration-150"
+                className="rounded-md border border-orange-300/45 bg-[#20140d]/85 px-3 py-0.5 whitespace-nowrap text-xs font-bold tracking-[0.16em] text-orange-300 uppercase transition-opacity duration-150"
                 style={{ opacity: 0, visibility: 'hidden' }}
               >
                 Shortcut Line
@@ -448,7 +469,7 @@ export function RaceHud({
                 })}
               </div>
 
-              <div className="mt-0.5 pr-0.5 font-display text-[9px] font-bold tracking-[0.14em] text-slate-300/85 uppercase">
+              <div className="mt-0.5 pr-0.5 font-display text-xs font-bold tracking-[0.1em] text-slate-300/85 uppercase">
                 RPM x1000
               </div>
 
@@ -457,10 +478,10 @@ export function RaceHud({
                 <div className="flex flex-col items-end">
                   <div
                     ref={refs.overdriveLabelRef}
-                    className="overdrive-glow font-display mb-0.5 text-[9px] font-extrabold tracking-[0.18em] text-cyan-300 uppercase transition-opacity duration-75"
+                    className="overdrive-glow font-display mb-0.5 text-xs font-extrabold tracking-[0.14em] text-cyan-300 uppercase transition-opacity duration-75"
                     style={{ opacity: 0 }}
                   >
-                    Afterburner
+                    Nitro
                   </div>
                   <div className="flex flex-col items-center">
                     <span
@@ -491,10 +512,10 @@ export function RaceHud({
                 </div>
               </div>
 
-              {/* NITRO // N2O Orange-to-Cyan Gradient Bar */}
+              {/* NITRO Orange-to-Cyan Gradient Bar */}
               <div className="mt-2.5 flex w-full flex-col gap-1">
-                <div className="flex items-center justify-between font-display text-[10px] font-bold tracking-[0.12em] uppercase">
-                  <span className="hud-shadow text-slate-100">NITRO // N2O</span>
+                <div className="flex items-center justify-between font-display text-xs font-bold tracking-[0.1em] uppercase">
+                  <span className="hud-shadow text-slate-100">NITRO · N₂O</span>
                   <span ref={refs.boostPctRef} className="hud-shadow text-cyan-300 tabular-nums">
                     100%
                   </span>
@@ -522,6 +543,7 @@ export function RaceHud({
       {/* Centered 3-2-1-GO countdown */}
       <div
         ref={refs.countdownOverlayRef}
+        aria-live="assertive"
         className="pointer-events-none fixed inset-0 z-15 flex flex-col items-center justify-center"
         style={{ display: 'none' }}
       >
@@ -537,4 +559,4 @@ export function RaceHud({
       </div>
     </>
   );
-}
+});

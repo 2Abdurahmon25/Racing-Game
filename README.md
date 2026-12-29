@@ -1,7 +1,7 @@
-# Salmon Drift — v4.5
+# Salmon Drift — v5.0
 
-A browser-based 3D drift-racing game built with **React 19 + TypeScript + Vite + Three.js (r188)**.
-Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds) with **25 customizable cars**, **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and an optional **Jolt Physics WebAssembly** backend.
+A browser-based 3D drift-racing game built with **React 19 + TypeScript + Vite + Three.js**.
+Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, toy-block courses, and Grand Prix tracks with 360° circle drive-arounds) with **25 customizable cars**, **7 race modes**, an interactive **3D showroom garage**, packed 10-minute replays, photo mode, analogue gamepad/touch controls, and an optional **Jolt Physics WebAssembly** backend.
 
 ---
 
@@ -16,39 +16,17 @@ npm run build    # Production bundle in dist/
 npm run preview  # Serve the production build locally
 ```
 
-The production build uses relative asset URLs (`base: './'`) so it deploys cleanly from any static host or subpath.
-
 ---
 
-## Release Highlights (v3.5 – v4.5)
+## Release Highlights (v5.0)
 
-### v4.5 — Jolt Physics WASM Adapter
-- **Opt-In Rigid-Body Backend (`src/game/physics/joltBackend.ts`)**: Added `jolt-physics` (WebAssembly) behind a clean `PhysicsBackend` interface alongside the default deterministic `StandardPhysicsBackend`.
-- **Zero Cost Unless Enabled**: Jolt WASM is lazy-loaded via Vite `?url` (`locateFile`) only when **Settings → Camera & HUD → Physics Engine → Jolt WASM (Beta)** is selected.
-- **Explicit Memory Lifecycle**: Every Jolt body, shape setting, filter, and `JoltInterface` is removed and released via `Jolt.destroy()` through `disposePhysicsResource()` in `src/game/engine/resourceManager.ts`, with automatic fallback to the standard drift solver if WASM fails to initialize.
-- **Unit Tests & Benchmark Helper**: Added `src/game/physics/joltBackend.test.ts` and `benchmarkPhysicsStep()` to compare frame times between `standard` and `jolt-wasm` backends.
-
-### v4 — Engine Modernization
-- **Modularized Engine Architecture**: Extracted core subsystems out of `src/game/desertScene.ts` (`focusManager`, `garageController`, `cameraController`, `worldBuilder`, `vfxSystem`, `postProcessing`, `audioEnhancer`, `bvhHelper`, `devTools`).
-- **Post-Processing & Adaptive Quality**: Replaced chained Three.js passes with **`pmndrs/postprocessing`** (`HalfFloatType`, merged `EffectPass`: Bloom, Vignette, SMAA, ACES Filmic tone mapping) and added **Low / Medium / High / Auto** graphics quality presets with hysteresis (`AutoQualityController`).
-- **Integrated Open-Source Stack**:
-  - **`three.quarks`**: GPU batched VFX companion bridge (`desktop`/`mobile` profiles).
-  - **`fastnoise-lite`**: Deterministic terrain strata noise seeded via `mulberry32`.
-  - **`three-mesh-bvh`**: Static terrain bounding-volume hierarchy acceleration (auto-disposed on teardown).
-  - **`meshoptimizer`**: `MeshoptDecoder` wired into `createOptimizedGltfLoader()`.
-  - **`howler`**: Optional HRTF 3D spatial audio layer paired with the procedural Web Audio engine.
-  - **`stats-gl` & `lil-gui`**: Dev-only live tuning & profiling drawer gated behind `import.meta.env.DEV`.
-
-### v3.7 — Complete UI Redesign (1-to-1)
-- **Title Screen Command Deck**: 7 mode tabs, 10 biome filters, vertical track selector with biome gradients, live SVG track preview with roundabout markers, elevation sparkline, 2×3 specs grid, and driver XP bar.
-- **Race HUD & Minimap**: Left-stripe position card flush above a full 6-row live vertical leaderboard with gap deltas, centered millisecond lap timer with embedded sector progress bar, borderless floating circuit minimap with directional `YOU` arrow and `N` compass rose, curved 32-segment LED RPM bar, glowing orange gear badge, and `NITRO // N2O` gauge.
-- **Results Modal**: Metallic gold victory banner, slanted rank badge, primary/secondary telemetry cards, best lap divider, XP progress bar, and replay/photo/garage/race-again actions.
-
-### v3.5 – v3.6 — World, Physics & Optimization
-- **Solid Object Collisions**: Trees, palms, cacti, rocks, buildings, brick arches, floodlight poles, and roundabout islands are physically solid with glancing bounce physics (`track.solidColliders`).
-- **360° Roundabouts on All 24 Circuits**: Full drivable circular carousels with curbs, lane guides, and center monuments (twin carousels on F1 tracks).
-- **Deterministic Random Routes**: 7 procedural route variants (`CHICANE`, `SWEEPER`, `REVERSE`, `ALT SPLIT`, `HAIRPIN`, `CHAOS`, `SWITCHBACK`) seeded with `mulberry32` (zero `Math.random()` in `src/game/`).
-- **Rendering Optimizations**: GPU instancing, cached shadow updates, 3-level LOD with hysteresis, and shared material pooling.
+- **Fixed-Timestep Loop & Hit-Stop (`src/game/engine/frameLoop.ts`)**: Consistent physics across 30–240 Hz displays with ease-out impact hit-stop.
+- **Handbrake, Drift-to-Earn Nitro & Hydroplaning (`src/game/physics/vehiclePhysics.ts`, `tuning.ts`)**: Dedicated handbrake slide (`Shift` / `RB` / `DRF`), faster nitro recharge while drifting (preserving the 3% cutoff / 30% rearm hysteresis), and high-speed water hydroplaning.
+- **Analogue Gamepad & Touch Controls (`src/game/input/gamepadAndTouch.ts`, `MobileControls.tsx`)**: Analogue steering/throttle/brake with configurable deadzones and response curves, plus coarse-pointer touch controls with handbrake.
+- **Procedural Web Audio Engine (`src/game/sound.ts`)**: Master compressor/limiter, RPM-driven engine synthesis, dual-band tire squeal, surface/wind/nitro layers, spatial pass-by SFX, and a lookahead music scheduler.
+- **Gameplay & Save Correctness**: Wrong-way lap exploit fix, off-track and wrong-way HUD alerts, Sprint Race Gold/Silver/Bronze PAR medals, all 24 maps registered in `VALID_MAP_IDS`, save-version quarantine and `updatedAt` selection, and packed `Float32Array` replay ring buffer (up to 10 minutes @ 30 Hz).
+- **Rendering, UX & Resilience**: Offscreen static minimap cache with DPR scaling, 60 Hz adaptive quality recovery, extended material pool deduplication, WebGL context-loss handlers, Fresnel/SSS fog ordering fix, `KeyV` hold rear-view camera, focus-trapped accessible dialogs, dynamic 24-map records count, and React `ErrorBoundary`.
+- **Lean Dependencies**: Removed unused `three.quarks`, `meshoptimizer`, `howler`, `autoprefixer`, and `esbuild` packages.
 
 ---
 
@@ -58,9 +36,13 @@ The production build uses relative asset URLs (`base: './'`) so it deploys clean
 | --- | --- |
 | Accelerate / Brake | `W` / `S` or `↑` / `↓` |
 | Steer Left / Right | `A` / `D` or `←` / `→` |
+| Handbrake Drift | `Shift` |
 | Nitro Boost | `Space` |
+| Rear-View Camera (hold) | `V` |
+| Reset to Track | `Backspace` |
 | Cycle Camera | `C` |
 | Pause / Restart | `P` / `R` |
+| Mute Audio | `M` |
 | Toggle Perf Overlay | `F3` |
 
 Keys can be remapped inside **Settings → Controls**. Gamepads and mobile touch controls are supported automatically.
@@ -72,48 +54,4 @@ Keys can be remapped inside **Settings → Controls**. Gamepads and mobile touch
 - **Canvas Focus Restoration**: `tabIndex={0}` on the WebGL canvas, capture-phase `keydown` listener, centralized focus helper (`src/game/engine/focusManager.ts`), and 3-second stuck-throttle watchdog.
 - **Nitro Lockout Hysteresis**: Cuts out at `≤ 3%` charge and stays locked until `≥ 30%` to prevent oscillation.
 - **Deterministic Simulation**: All terrain, props, routes, and effects derive from `mulberry32` (`src/game/engine/rng.ts`).
-- **Throttled React HUD Updates**: Live telemetry ticks at `~16.7 Hz` via direct DOM refs to prevent 60 Hz React re-renders.
-
----
-
-## Project Structure
-
-```text
-src/
-├── App.tsx                       # App shell, HUD ref wiring, modal orchestration
-├── components/                   # TitleScreen, RaceHud, ResultsModal, Garage, SettingsModal, PauseModal
-├── game/
-│   ├── desertScene.ts            # Main Three.js engine orchestrator
-│   ├── cars.ts / maps.ts / track.ts / terrain.ts / roadSurface.ts / sound.ts
-│   ├── physics/
-│   │   ├── vehiclePhysics.ts     # Pacejka drift physics & surface grip model
-│   │   ├── physicsBackend.ts     # PhysicsBackend interface + StandardPhysicsBackend
-│   │   ├── joltBackend.ts        # Opt-in Jolt Physics WASM adapter + benchmark helper
-│   │   └── joltBackend.test.ts   # Adapter lifecycle & contract tests
-│   ├── engine/                   # postProcessing, vfxSystem, bvhHelper, audioEnhancer, devTools,
-│   │                             # resourceManager, focusManager, cameraController, garageController,
-│   │                             # materialPool, chunkCuller, geometryOpt, perfMonitor, replaySystem, rng
-│   ├── world/worldBuilder.ts     # Track, river, and atmosphere construction
-│   ├── ai/ / modes/ / input/ / progression/ / storage/
-│   └── *.test.ts                 # Unit & integration test suite
-docs/assets.md                    # Material Maker PBR & glTF-Transform / gltfpack asset guide
-.github/workflows/ci.yml          # CI: lint, test, and production build on main
-```
-
----
-
-## Asset Pipeline
-
-See [`docs/assets.md`](docs/assets.md) for optional external workflows:
-- **Material Maker** procedural PBR textures → `public/textures/` (loaded via `loadOptionalPbrSet()` with automatic procedural fallback).
-- **glTF-Transform / gltfpack** mesh optimization → loaded via `createOptimizedGltfLoader()` (`MeshoptDecoder`).
-
----
-
-## Jolt WASM Benchmark Checklist
-
-When evaluating `jolt-wasm` vs `standard` for future promotion to default:
-1. Run `npm test` to confirm contract parity across `physics.test.ts`, `tracks.test.ts`, and `joltBackend.test.ts`.
-2. Call `benchmarkPhysicsStep(backend, 120, 1/60)` on both backends with `track.solidColliders` loaded.
-3. Compare p50/p95 frame time (ms), WASM cold-start latency (`initTimeMs`), and free/total allocator bytes (`freeMemoryBytes` / `totalMemoryBytes`) over a 5-lap 6-car race.
-4. Confirm roundabout island bounces and solid-collider contacts match calibrated feel before switching the default backend.
+- **Throttled React HUD Updates**: Live telemetry ticks via direct DOM refs to prevent 60 Hz React re-renders.

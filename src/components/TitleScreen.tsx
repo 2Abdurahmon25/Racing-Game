@@ -108,15 +108,12 @@ const BIOME_FILTERS: Array<{ id: MapBiomeGroup | 'all'; label: string }> = [
   { id: 'urban', label: 'Indust.' },
 ];
 
-const V45_CHANGES = [
-  'v4.5 Jolt Physics WASM Adapter: Added an opt-in Jolt Physics WebAssembly rigid-body backend (Settings → Camera & HUD → Physics Engine) with lazy ?url WASM loading, static cylinder colliders, kinematic vehicle sync, explicit Jolt.destroy() teardown in resourceManager.ts, and graceful fallback to the default Pacejka drift solver.',
-  'v4 Engine Modernization: Upgraded rendering pipeline with pmndrs/postprocessing (Bloom, Vignette, SMAA, ACES tone mapping), adaptive Low/Med/High/Auto quality presets, FastNoiseLite terrain sampling, three-mesh-bvh spatial acceleration, Meshopt loader support, Howler spatial audio, and modular engine subsystems.',
-  'v3.7 Complete UI Redesign (1-to-1): Overhauled the Title Screen command deck with live Track Preview SVG & elevation sparkline, Race HUD with full 6-car live vertical leaderboard, millisecond timer & sector bar, curved 32-LED RPM bar & Nitro // N2O gauge, and Victory Results screen with metallic gold banner, XP progress bar, and sleek action controls.',
-  'v3.6.3 Motorsport Telemetry & Minimap: Borderless floating circuit minimap with directional orange YOU arrow, cyan/gold AI dots, N compass rose, and live gap deltas.',
-  'Solid Object Collisions: Trees, palms, cacti, rocks, buildings, brick arches, floodlight poles & roundabout islands are physically solid with glancing bounce physics.',
-  '360° Circle Drive-Arounds on ALL 24 Maps: Every circuit includes full drivable circular roundabouts with curbs, lane guides & monuments (F1 tracks have twin carousels!).',
-  '6 Themed Maps Added: Bricktown GP, Toy Block Canyon, Toon Island, Monza Carousel F1, Apex Ring F1, and Marina Night F1.',
-  'Super-Random Routes & Upgraded Physics: 7 procedural route modes, dual-zone Pacejka grip curve, trail-braking, lift-off tuck, aero downforce & counter-steer recovery.',
+const V50_CHANGES = [
+  'v5.0 Engine & Feel Update: True fixed-timestep physics with impact hit-stop, handbrake drifting (Shift / RB / DRF), drift-to-earn nitro recharge, high-speed water hydroplaning, and analogue gamepad support with configurable deadzones.',
+  'Smarter Audio & Feedback: Procedural Web Audio engine with RPM-based pitch shifting, dual-band tire squeal, spatial pass-by sound, off-track/wrong-way HUD alerts, rear-view camera (hold V), and Sprint Race Gold/Silver/Bronze medals.',
+  'Performance & Resilience: Cached offscreen track minimap with DPR scaling, 60 Hz adaptive quality recovery, extended material deduplication, WebGL context-loss recovery, packed 10-minute replay buffer, and save-version safety checks.',
+  'Accessibility & Controls: Focus-trapped dialogs with keyboard shortcuts, coarse-pointer touch controls with handbrake button, readable typography, and automatic error recovery.',
+  '24 Circuits & 360° Roundabouts: Complete drive-around roundabouts on every track, solid object collisions, deterministic route variants, and 25 customizable cars.',
 ];
 
 function getMapBiome(mp: MapConfig): MapBiomeGroup {
@@ -878,21 +875,22 @@ export function TitleScreen({
         </p>
       </div>
 
-      {/* v4.5 Changelog Modal */}
+      {/* v5.0 Changelog Modal */}
       {showChangelog && (
         <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
           <div
             role="dialog"
-            aria-label="Salmon Drift v4.5 Changes"
-            className="glass-panel-strong animate-glass-in flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-hidden rounded-2xl p-5 sm:p-6"
+            aria-modal="true"
+            aria-label="Salmon Drift v5.0 Changes"
+            className="glass-panel-strong animate-glass-in flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-hidden rounded-2xl p-5 select-text sm:p-6"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
-                <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300 uppercase">
+                <span className="text-xs font-semibold tracking-[0.16em] text-amber-300 uppercase">
                   Release Notes
                 </span>
                 <h2 className="font-display mt-0.5 text-2xl font-bold text-white">
-                  Salmon Drift v4.5
+                  Salmon Drift v5.0
                 </h2>
               </div>
               <button
@@ -906,7 +904,7 @@ export function TitleScreen({
               </button>
             </div>
             <ul className="glass-scroll space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed text-slate-200 sm:text-sm">
-              {V45_CHANGES.map((item, idx) => {
+              {V50_CHANGES.map((item, idx) => {
                 const [lead, ...rest] = item.split(':');
                 return (
                   <li key={idx} className="rounded-xl border border-white/8 bg-white/4 px-3.5 py-2.5">

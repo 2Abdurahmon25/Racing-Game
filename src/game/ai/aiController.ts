@@ -1,4 +1,6 @@
 import { getCarSpec } from '../cars';
+import { TUNING } from '../physics/tuning';
+import { getSurfaceProfile } from '../physics/vehiclePhysics';
 import {
   findNearestShortcutPoint,
   findNearestTrackPoint,
@@ -6,7 +8,7 @@ import {
   TrackData,
   wrapDistance,
 } from '../track';
-import { AiPersonality, CarId, DifficultyLevel } from '../types';
+import { AiPersonality, CarId, DifficultyLevel, SurfaceType } from '../types';
 
 export interface AiDriverInput {
   id: string;
@@ -38,6 +40,7 @@ export interface AiDriverInput {
   aiSkill: number;
   aiPersonality: AiPersonality;
   aiStuckTimer: number;
+  surface?: SurfaceType;
 }
 
 export interface AiPeerRacer {
@@ -186,12 +189,24 @@ export function stepAiDriver(params: {
   difficulty: DifficultyLevel;
   elapsed: number;
   dt: number;
+  weatherGripMult?: number;
 }): void {
-  const { racer: r, peers, track, destroyedObstacleIds, difficulty, elapsed, dt } = params;
+  const {
+    racer: r,
+    peers,
+    track,
+    destroyedObstacleIds,
+    difficulty,
+    elapsed,
+    dt,
+    weatherGripMult = 1.0,
+  } = params;
   const maxLane = track.roadHalfWidth - 2.6;
   const nearSelf = findNearestTrackPoint(track, r.x, r.z, r.trackIndex);
   const prof = getPersonalityProfile(r.aiPersonality);
   const diffMult = getDifficultyMultiplier(difficulty);
+  const surfGrip = getSurfaceProfile(r.surface ?? 'tarmac');
+  const aiSurfaceMult = Math.max(0.76, Math.min(1.04, surfGrip.latGripMult * weatherGripMult));
 
   const nearSc = findNearestShortcutPoint(track, r.x, r.z);
   const scTotal = track.shortcut?.samples.length ?? 0;
@@ -475,11 +490,19 @@ export function stepAiDriver(params: {
   r.steerAngle = Math.max(-0.4, Math.min(0.4, yawDiff * 1.4));
   r.bodyRoll += (-r.steerAngle * 0.1 - r.bodyRoll) * (1 - Math.exp(-7 * dt));
 
-  // Corner braking & exit speed calculation (no cheat rubberbanding!)
-  const combinedCurve = Math.max(Math.abs(turnCurvature), Math.abs(deepCurvature) * 0.72);
+  // Deterministic seeded micro-mistake wobble on sharp corners (scaled by difficulty)
+  const mistakeRate = TUNING.ai.mistakeRateByDifficulty[difficulty] ?? 0.03;
+  const cornerSharpness = Math.max(Math.abs(turnCurvature), Math.abs(deepCurvature) * 0.72);
+  const mistakeWave =
+    cornerSharpness > 0.28
+      ? Math.sin(elapsed * 2.1 + r.aiLanePhase * 3.7) * Math.min(0.14, mistakeRate * 2.2)
+      : 0;
+
+  // Corner braking & exit speed calculation scaled by surface & weather grip
+  const combinedCurve = cornerSharpness;
   const sharpTurnPenalty = Math.max(
-    0.66,
-    1 - combinedCurve * (0.42 / prof.cornerConfidence) - Math.abs(yawDiff) * 0.25,
+    0.62,
+    1 - combinedCurve * (0.42 / (prof.cornerConfidence * aiSurfaceMult)) - Math.abs(yawDiff) * 0.25 - Math.abs(mistakeWave) * 0.45,
   );
 
   // Strategic corner-exit & overtake nitro deployment with lockout hysteresis
@@ -487,8 +510,8 @@ export function stepAiDriver(params: {
   const straightEnough = Math.abs(turnCurvature) < 0.26 && Math.abs(yawDiff) < 0.18;
   const exitingCorner = Math.abs(immediateCurve) > 0.16 && Math.abs(deepCurvature) < 0.16;
   let boostLocked = r.boostLocked ?? false;
-  if (r.boostFuel <= 3) boostLocked = true;
-  if (boostLocked && r.boostFuel >= 30) boostLocked = false;
+  if (r.boostFuel <= TUNING.nitro.cutoffThreshold) boostLocked = true;
+  if (boostLocked && r.boostFuel >= TUNING.nitro.rearmThreshold) boostLocked = false;
   r.boostLocked = boostLocked;
 
   const strategicWindow =
@@ -505,23 +528,24 @@ export function stepAiDriver(params: {
   if (wantNitro) {
     r.isBoosting = true;
     r.boostFuel = Math.max(0, r.boostFuel - spec.boostDrain * 0.85 * dt);
-    if (r.boostFuel <= 3) r.boostLocked = true;
+    if (r.boostFuel <= TUNING.nitro.cutoffThreshold) r.boostLocked = true;
   } else {
     r.isBoosting = false;
     r.boostFuel = Math.min(100, r.boostFuel + 15.5 * dt);
-    if (r.boostLocked && r.boostFuel >= 30) r.boostLocked = false;
+    if (r.boostLocked && r.boostFuel >= TUNING.nitro.rearmThreshold) r.boostLocked = false;
   }
 
   const boostBonus = r.isBoosting ? 11.4 : 0;
+  const gripSpeedScale = 0.88 + 0.12 * Math.min(1.05, aiSurfaceMult);
   const rawTargetSpeed = r.finished
     ? 10
     : Math.min(
         spec.boostMaxSpeed * (difficulty === 'legend' ? 0.99 : 0.95),
-        r.aiBaseSpeed * prof.speedBias * diffMult * sharpTurnPenalty + slipstreamBonus + boostBonus,
+        r.aiBaseSpeed * prof.speedBias * diffMult * sharpTurnPenalty * gripSpeedScale + slipstreamBonus + boostBonus,
       );
   const targetSpeed = r.finished ? 10 : Math.min(rawTargetSpeed, blockedCapSpeed);
 
-  const accel = r.speed < targetSpeed ? (r.isBoosting ? 36 : 22 * diffMult) : 28;
+  const accel = r.speed < targetSpeed ? (r.isBoosting ? 36 : 22 * diffMult * gripSpeedScale) : 28;
   if (r.speed < targetSpeed) r.speed = Math.min(targetSpeed, r.speed + accel * dt);
   else r.speed = Math.max(targetSpeed, r.speed - accel * dt);
 

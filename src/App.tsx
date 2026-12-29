@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CareerModal } from './components/CareerModal';
 import { GarageView } from './components/GarageView';
 import { MinimapHandle } from './components/MinimapCanvas';
@@ -120,6 +120,8 @@ export default function App() {
   const countdownOverlayRef = useRef<HTMLDivElement | null>(null);
   const countdownTextRef = useRef<HTMLSpanElement | null>(null);
   const shortcutBadgeRef = useRef<HTMLDivElement | null>(null);
+  const offTrackBadgeRef = useRef<HTMLDivElement | null>(null);
+  const wrongWayBadgeRef = useRef<HTMLDivElement | null>(null);
   const replayScrubRef = useRef<HTMLInputElement | null>(null);
   const replayTimeLabelRef = useRef<HTMLSpanElement | null>(null);
   const minimapRef = useRef<MinimapHandle | null>(null);
@@ -727,6 +729,16 @@ export default function App() {
             shortcutBadgeRef.current.style.opacity = sc ? '1' : '0';
             shortcutBadgeRef.current.style.visibility = sc ? 'visible' : 'hidden';
           }
+          if (offTrackBadgeRef.current) {
+            const off = Boolean(ms.offTrackWarning);
+            offTrackBadgeRef.current.style.opacity = off ? '1' : '0';
+            offTrackBadgeRef.current.style.visibility = off ? 'visible' : 'hidden';
+          }
+          if (wrongWayBadgeRef.current) {
+            const ww = Boolean(ms.wrongWayWarning);
+            wrongWayBadgeRef.current.style.opacity = ww ? '1' : '0';
+            wrongWayBadgeRef.current.style.visibility = ww ? 'visible' : 'hidden';
+          }
           if (countdownOverlayRef.current && countdownTextRef.current) {
             const hintEl = countdownTextRef.current.nextElementSibling as HTMLElement | null;
             if (snap.countdownRemaining > 0) {
@@ -1203,6 +1215,54 @@ export default function App() {
     applyLoadedSaveToState(fresh);
   };
 
+  const hudRefs = useMemo(
+    () => ({
+      posValRef,
+      posTotalRef,
+      lapValRef,
+      centerLapValRef,
+      modeLabelRef,
+      modePrimaryRef,
+      modeDeltaRef,
+      modeSecondaryRef,
+      statusPillRef,
+      leaderboardListRef,
+      driftScoreValRef,
+      driftMultValRef,
+      driftFillRef,
+      mphValRef,
+      unitLabelRef,
+      gearValRef,
+      needleRef,
+      tachArcRef,
+      speedoClusterRef,
+      overdriveLabelRef,
+      boostFillRef,
+      boostPctRef,
+      boostSegmentRefs,
+      progressFillRef,
+      progressArrowRef,
+      waterBadgeRef,
+      driftBadgeRef,
+      driftDegRef,
+      waterOverlayRef,
+      countdownOverlayRef,
+      countdownTextRef,
+      shortcutBadgeRef,
+      offTrackBadgeRef,
+      wrongWayBadgeRef,
+      minimapRef,
+      perfTextRef,
+      shiftLedRefs,
+      rpmLedRefs,
+      telemetryAvgRef,
+      telemetryDriftRef,
+      telemetryBoostRef,
+      cameraLabelRef,
+    }),
+    [],
+  );
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#090c14] text-slate-100">
       <div ref={mountRef} className="fixed inset-0 z-0" />
@@ -1293,48 +1353,7 @@ export default function App() {
         showPerfOverlay={prefs.ui.showPerfOverlay}
         showTelemetryBar={prefs.ui.showTelemetryBar}
         unitLabel={prefs.ui.unitSystem === 'kmh' ? 'KM/H' : 'MPH'}
-        refs={{
-          posValRef,
-          posTotalRef,
-          lapValRef,
-          centerLapValRef,
-          modeLabelRef,
-          modePrimaryRef,
-          modeDeltaRef,
-          modeSecondaryRef,
-          statusPillRef,
-          leaderboardListRef,
-          driftScoreValRef,
-          driftMultValRef,
-          driftFillRef,
-          mphValRef,
-          unitLabelRef,
-          gearValRef,
-          needleRef,
-          tachArcRef,
-          speedoClusterRef,
-          overdriveLabelRef,
-          boostFillRef,
-          boostPctRef,
-          boostSegmentRefs,
-          progressFillRef,
-          progressArrowRef,
-          waterBadgeRef,
-          driftBadgeRef,
-          driftDegRef,
-          waterOverlayRef,
-          countdownOverlayRef,
-          countdownTextRef,
-          shortcutBadgeRef,
-          minimapRef,
-          perfTextRef,
-          shiftLedRefs,
-          rpmLedRefs,
-          telemetryAvgRef,
-          telemetryDriftRef,
-          telemetryBoostRef,
-          cameraLabelRef,
-        }}
+        refs={hudRefs}
         onMute={handleMute}
         onPause={handlePause}
         onRestart={handleRestart}

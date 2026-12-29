@@ -20,7 +20,7 @@ export function MobileControls({ onTouchInput }: MobileControlsProps) {
   return (
     <div
       data-testid="mobile-controls"
-      className="pointer-events-auto flex items-end justify-between gap-2 md:hidden"
+      className="pointer-events-auto flex items-end justify-between gap-2 [@media(pointer:fine)_and_(min-width:768px)]:hidden"
     >
       <div className="flex gap-1.5 sm:gap-2">
         <button
@@ -46,9 +46,18 @@ export function MobileControls({ onTouchInput }: MobileControlsProps) {
         <button
           type="button"
           tabIndex={-1}
+          aria-label="Handbrake drift"
+          {...bindHold({ handbrake: true }, { handbrake: false })}
+          className="flex h-12 w-12 touch-none items-center justify-center rounded-xl border border-amber-400/50 bg-amber-950/75 text-xs font-extrabold tracking-wider text-amber-100 active:scale-95 sm:h-14 sm:w-14"
+        >
+          DRF
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
           aria-label="Brake or reverse"
           {...bindHold({ backward: true }, { backward: false })}
-          className="flex h-12 w-12 touch-none items-center justify-center rounded-xl border border-rose-400/50 bg-rose-950/75 text-[11px] font-extrabold tracking-wider text-rose-100 active:scale-95 sm:h-14 sm:w-14 sm:text-xs"
+          className="flex h-12 w-12 touch-none items-center justify-center rounded-xl border border-rose-400/50 bg-rose-950/75 text-xs font-extrabold tracking-wider text-rose-100 active:scale-95 sm:h-14 sm:w-14"
         >
           BRK
         </button>

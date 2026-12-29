@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { BatchedRenderer } from 'three.quarks';
 
 export const PUFF_POOL_SIZE = 96;
 export const SKID_POOL_SIZE = 160;
@@ -99,39 +98,4 @@ export interface VaporSegment {
   baseOpacity: number;
 }
 
-export type VfxProfile = 'desktop' | 'mobile';
 
-/**
- * Manages a three.quarks BatchedRenderer for batched trail/billboard emitters
- * alongside the engine's deterministic GPU InstancedMesh particle pools.
- */
-export class QuarksVfxBridge {
-  public readonly batchRenderer: BatchedRenderer;
-  private profile: VfxProfile;
-  private scene: THREE.Scene;
-
-  constructor(scene: THREE.Scene, profile: VfxProfile = 'desktop') {
-    this.scene = scene;
-    this.profile = profile;
-    this.batchRenderer = new BatchedRenderer();
-    this.batchRenderer.name = 'quarks-batched-vfx';
-    this.scene.add(this.batchRenderer);
-  }
-
-  public setProfile(profile: VfxProfile): void {
-    this.profile = profile;
-  }
-
-  public getProfile(): VfxProfile {
-    return this.profile;
-  }
-
-  public update(dt: number): void {
-    if (dt <= 0) return;
-    this.batchRenderer.update(dt);
-  }
-
-  public dispose(): void {
-    this.scene.remove(this.batchRenderer);
-  }
-}

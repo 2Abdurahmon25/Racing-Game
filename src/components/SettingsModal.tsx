@@ -7,6 +7,7 @@ import {
   KeyBindings,
   LocalPreferences,
 } from '../game/types';
+import { useModalFocus } from '../hooks/useModalFocus';
 
 interface SettingsModalProps {
   prefs: LocalPreferences;
@@ -55,10 +56,12 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState<SettingsTab>('assists');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [resetArmed, setResetArmed] = useState(false);
   const [listeningKey, setListeningKey] = useState<keyof KeyBindings | null>(null);
+  useModalFocus(dialogRef, { onClose: listeningKey ? undefined : onClose });
 
   useEffect(() => {
     if (!listeningKey) return;
@@ -123,14 +126,17 @@ export function SettingsModal({
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
       <div
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Game Settings"
-        className="glass-panel-strong animate-glass-in flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl p-5 sm:p-6"
+        tabIndex={-1}
+        className="glass-panel-strong animate-glass-in flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl p-5 select-text sm:p-6"
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
           <div>
-            <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
-              Salmon Drift v4.5 · Preferences
+            <span className="text-xs font-semibold tracking-[0.16em] text-amber-300/90 uppercase">
+              Salmon Drift v5.0 · Preferences
             </span>
             <h2 className="font-display mt-0.5 text-2xl leading-none font-bold text-white sm:text-3xl">
               Settings
@@ -306,14 +312,14 @@ export function SettingsModal({
               <div className="glass-card rounded-xl p-3.5">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-white">Physics Engine</span>
-                  <span className="text-[10px] font-medium text-slate-400">
-                    Lazy-loads Jolt WASM only when enabled
+                  <span className="text-xs font-medium text-slate-400">
+                    Standard Drift is authoritative
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {([
                     { id: 'standard', label: 'Standard Drift' },
-                    { id: 'jolt-wasm', label: 'Jolt WASM (Beta)' },
+                    { id: 'jolt-wasm', label: 'Jolt WASM (Experimental)' },
                   ] as const).map((opt) => (
                     <button
                       key={opt.id}

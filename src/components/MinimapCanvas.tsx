@@ -21,25 +21,20 @@ interface MinimapBounds {
   padZ: number;
 }
 
-function drawMinimapFrame(
-  canvas: HTMLCanvasElement | null,
-  trackData: MinimapTrackData | null,
+const LOGICAL_W = 188;
+const LOGICAL_H = 148;
+
+function renderStaticTrackLayer(
+  ctx: CanvasRenderingContext2D,
+  trackData: MinimapTrackData,
   bounds: MinimapBounds,
-  dots: readonly MinimapRacerDot[],
-  visible: boolean,
 ): void {
-  if (!canvas || !trackData || !visible) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
   const { minX, minZ, scale, padX, padZ } = bounds;
   const toX = (wx: number) => padX + (wx - minX) * scale;
   const toY = (wz: number) => padZ + (wz - minZ) * scale;
 
-  ctx.clearRect(0, 0, w, h);
+  ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
 
-  // Subtle glow drop behind track ribbon so borderless minimap stays crisp over any terrain
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
   ctx.shadowBlur = 8;
@@ -69,7 +64,6 @@ function drawMinimapFrame(
   }
   ctx.restore();
 
-  // 360° circular drive-around roundabouts
   if (trackData.roundabouts && trackData.roundabouts.length > 0) {
     for (const rb of trackData.roundabouts) {
       const cx = toX(rb.x);
@@ -95,7 +89,6 @@ function drawMinimapFrame(
     }
   }
 
-  // Alternate inside shortcut line
   if (trackData.shortcutPath.length > 1) {
     ctx.beginPath();
     ctx.setLineDash([3, 3]);
@@ -109,14 +102,36 @@ function drawMinimapFrame(
     ctx.setLineDash([]);
   }
 
-  // Start/finish marker bar
   if (trackData.mainLoop.length > 1) {
     const s0 = trackData.mainLoop[0];
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(toX(s0.x) - 3.5, toY(s0.z) - 1.5, 7, 3);
   }
+}
 
-  // AI racers — cyan/sky dots (plus gold for trailing dots)
+function drawDynamicFrame(
+  canvas: HTMLCanvasElement | null,
+  staticCache: HTMLCanvasElement | null,
+  bounds: MinimapBounds,
+  dots: readonly MinimapRacerDot[],
+  visible: boolean,
+): void {
+  if (!canvas || !visible) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+  if (staticCache) {
+    ctx.drawImage(staticCache, 0, 0, LOGICAL_W, LOGICAL_H);
+  }
+
+  const { minX, minZ, scale, padX, padZ } = bounds;
+  const toX = (wx: number) => padX + (wx - minX) * scale;
+  const toY = (wz: number) => padZ + (wz - minZ) * scale;
+
   for (let i = 0; i < dots.length; i++) {
     const d = dots[i];
     if (d.isPlayer || d.eliminated) continue;
@@ -131,7 +146,6 @@ function drawMinimapFrame(
     ctx.stroke();
   }
 
-  // Player — directional orange arrow + crisp YOU label
   const player = dots.find((d) => d.isPlayer);
   if (player) {
     const px = toX(player.x);
@@ -154,11 +168,10 @@ function drawMinimapFrame(
     ctx.stroke();
     ctx.restore();
 
-    // Compact floating YOU tag beside player marker
     ctx.save();
-    ctx.font = '800 9.5px "Oxanium", system-ui, sans-serif';
+    ctx.font = '800 10px "Oxanium", system-ui, sans-serif';
     ctx.textBaseline = 'middle';
-    const labelX = px < w - 34 ? px + 9 : px - 30;
+    const labelX = px < LOGICAL_W - 34 ? px + 9 : px - 30;
     ctx.shadowColor = 'rgba(0,0,0,0.9)';
     ctx.shadowBlur = 4;
     ctx.fillStyle = '#fb923c';
@@ -169,6 +182,7 @@ function drawMinimapFrame(
 
 export function MinimapCanvas({ trackData, mapName, lengthLabel, visible, refHandle }: MinimapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticCacheRef = useRef<HTMLCanvasElement | null>(null);
   const boundsRef = useRef<MinimapBounds>({
     minX: 0,
     minZ: 0,
@@ -178,6 +192,13 @@ export function MinimapCanvas({ trackData, mapName, lengthLabel, visible, refHan
   });
 
   useEffect(() => {
+    const canvas = canvasRef.current;
+    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    if (canvas) {
+      canvas.width = Math.round(LOGICAL_W * dpr);
+      canvas.height = Math.round(LOGICAL_H * dpr);
+    }
+
     if (!trackData || trackData.mainLoop.length === 0) return;
     let minX = Infinity;
     let maxX = -Infinity;
@@ -205,24 +226,36 @@ export function MinimapCanvas({ trackData, mapName, lengthLabel, visible, refHan
     }
     const spanX = Math.max(1, maxX - minX);
     const spanZ = Math.max(1, maxZ - minZ);
-    const cw = 188;
-    const ch = 148;
     const padX = 22;
     const padZ = 16;
-    const scale = Math.min((cw - padX * 2) / spanX, (ch - padZ * 2) / spanZ);
-    boundsRef.current = {
+    const scale = Math.min((LOGICAL_W - padX * 2) / spanX, (LOGICAL_H - padZ * 2) / spanZ);
+    const bounds: MinimapBounds = {
       minX,
       minZ,
       scale,
-      padX: (cw - spanX * scale) * 0.5,
-      padZ: (ch - spanZ * scale) * 0.5,
+      padX: (LOGICAL_W - spanX * scale) * 0.5,
+      padZ: (LOGICAL_H - spanZ * scale) * 0.5,
     };
-    drawMinimapFrame(canvasRef.current, trackData, boundsRef.current, [], visible);
+    boundsRef.current = bounds;
+
+    if (typeof document !== 'undefined') {
+      const off = staticCacheRef.current ?? document.createElement('canvas');
+      off.width = Math.round(LOGICAL_W * dpr);
+      off.height = Math.round(LOGICAL_H * dpr);
+      const offCtx = off.getContext('2d');
+      if (offCtx) {
+        offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderStaticTrackLayer(offCtx, trackData, bounds);
+      }
+      staticCacheRef.current = off;
+    }
+
+    drawDynamicFrame(canvas, staticCacheRef.current, bounds, [], visible);
   }, [trackData, visible]);
 
   useImperativeHandle(refHandle, () => ({
     drawRacers: (dots: readonly MinimapRacerDot[]) => {
-      drawMinimapFrame(canvasRef.current, trackData, boundsRef.current, dots, visible);
+      drawDynamicFrame(canvasRef.current, staticCacheRef.current, boundsRef.current, dots, visible);
     },
   }));
 
@@ -233,13 +266,12 @@ export function MinimapCanvas({ trackData, mapName, lengthLabel, visible, refHan
       <div className="relative">
         <canvas
           ref={canvasRef}
-          width={188}
-          height={148}
+          width={LOGICAL_W}
+          height={LOGICAL_H}
           className="block h-[126px] w-[160px] sm:h-[144px] sm:w-[184px]"
         />
-        {/* Crisp floating North compass rose (bottom-right) */}
         <div className="pointer-events-none absolute right-0.5 bottom-2 flex flex-col items-center gap-0.5 text-white">
-          <span className="hud-shadow font-display text-[9px] leading-none font-bold tracking-wider">N</span>
+          <span className="hud-shadow font-display text-[11px] leading-none font-bold tracking-wider">N</span>
           <div className="flex h-6 w-6 items-center justify-center rounded-full border border-white/75 bg-[#0f1520]/65 backdrop-blur-sm">
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
               <polygon points="8,2 11.4,12.2 8,9.8 4.6,12.2" fill="#ffffff" />
@@ -248,9 +280,8 @@ export function MinimapCanvas({ trackData, mapName, lengthLabel, visible, refHan
         </div>
       </div>
 
-      {/* Clean floating map caption */}
       {mapName && (
-        <div className="hud-shadow mt-0.5 flex items-center gap-1.5 text-[10px] font-bold tracking-[0.1em] text-slate-100/95 uppercase">
+        <div className="hud-shadow mt-0.5 flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-slate-100/95 uppercase">
           <span className="max-w-[148px] truncate">{mapName}</span>
           {lengthLabel && (
             <>

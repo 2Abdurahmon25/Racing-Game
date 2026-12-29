@@ -10,6 +10,9 @@ export interface Vec2 {
 export interface TrackSample {
   x: number;
   z: number;
+  y?: number;     // optional road elevation (defaults to 0 / flat)
+  grade?: number; // optional longitudinal slope dy/ds
+  bank?: number;  // optional lateral camber/banking angle in radians
   tx: number; // unit forward tangent X
   tz: number; // unit forward tangent Z
   nx: number; // unit right normal X (cross(forward, up))

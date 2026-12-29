@@ -9,6 +9,22 @@ const DB_VERSION = 1;
 const STORE_NAME = 'saves';
 const MAIN_KEY = 'career_main';
 const FALLBACK_LS_KEY = 'salmon_drift_career_backup_v2';
+const QUARANTINE_PREFIX = 'salmon_drift_quarantine_';
+
+let warnedStorageError = false;
+let consecutiveWriteFailures = 0;
+let requestedPersist = false;
+let storageFailureCallback: ((msg: string) => void) | null = null;
+
+export function onStorageFailure(cb: ((msg: string) => void) | null): void {
+  storageFailureCallback = cb;
+}
+
+function logStorageOnce(err: unknown): void {
+  if (warnedStorageError) return;
+  warnedStorageError = true;
+  console.warn('[storage] Save operation failed:', err);
+}
 
 function openSaveDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -28,14 +44,27 @@ function openSaveDb(): Promise<IDBDatabase> {
   });
 }
 
-function writeFallbackLs(save: SaveDataV2): void {
+function quarantineUnknownRaw(raw: unknown): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const key = `${QUARANTINE_PREFIX}${Date.now()}`;
+      window.localStorage.setItem(key, JSON.stringify(raw));
+    }
+  } catch (err) {
+    logStorageOnce(err);
+  }
+}
+
+function writeFallbackLs(save: SaveDataV2): boolean {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(FALLBACK_LS_KEY, JSON.stringify(save));
+      return true;
     }
-  } catch {
-    // Ignore
+  } catch (err) {
+    logStorageOnce(err);
   }
+  return false;
 }
 
 function readFallbackLs(): unknown {
@@ -44,41 +73,76 @@ function readFallbackLs(): unknown {
       const raw = window.localStorage.getItem(FALLBACK_LS_KEY);
       return raw ? JSON.parse(raw) : null;
     }
-  } catch {
+  } catch (err) {
+    logStorageOnce(err);
     return null;
   }
   return null;
+}
+
+function extractUpdatedAt(raw: unknown): number {
+  if (typeof raw === 'object' && raw !== null) {
+    const val = (raw as { updatedAt?: unknown }).updatedAt;
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    if (typeof val === 'string') {
+      const parsed = Date.parse(val);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+  }
+  return 0;
+}
+
+export function pickNewerSaveRaw(idbRaw: unknown, lsRaw: unknown): unknown {
+  if (idbRaw === null || idbRaw === undefined) return lsRaw;
+  if (lsRaw === null || lsRaw === undefined) return idbRaw;
+  return extractUpdatedAt(lsRaw) > extractUpdatedAt(idbRaw) ? lsRaw : idbRaw;
+}
+
+async function requestPersistentStorage(): Promise<void> {
+  if (requestedPersist) return;
+  requestedPersist = true;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.persist === 'function') {
+      await navigator.storage.persist();
+    }
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function loadCareerSave(): Promise<{
   save: SaveDataV2;
   recovered: boolean;
 }> {
+  let idbRaw: unknown = null;
   try {
     const db = await openSaveDb();
-    const raw = await new Promise<unknown>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
-      const getReq = store.get(MAIN_KEY);
-      getReq.onsuccess = () => resolve(getReq.result ?? null);
-      getReq.onerror = () => reject(getReq.error);
-    });
-    db.close();
-
-    if (raw !== null && raw !== undefined) {
-      const res = migrateAndValidateSave(raw);
-      if (res.migratedFrom !== undefined || res.recovered) {
-        await saveCareerData(res.save);
-      }
-      return { save: res.save, recovered: res.recovered };
+    try {
+      idbRaw = await new Promise<unknown>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const getReq = store.get(MAIN_KEY);
+        getReq.onsuccess = () => resolve(getReq.result ?? null);
+        getReq.onerror = () => reject(getReq.error);
+      });
+    } finally {
+      db.close();
     }
-  } catch {
-    // Fall back to localStorage backup if IndexedDB is blocked
+  } catch (err) {
+    logStorageOnce(err);
   }
 
-  const fb = readFallbackLs();
-  if (fb !== null) {
-    const res = migrateAndValidateSave(fb);
+  const lsRaw = readFallbackLs();
+  const chosen = pickNewerSaveRaw(idbRaw, lsRaw);
+
+  if (chosen !== null && chosen !== undefined) {
+    const res = migrateAndValidateSave(chosen);
+    if (res.recovered) {
+      quarantineUnknownRaw(chosen);
+    }
+    if (res.migratedFrom !== undefined || res.recovered) {
+      await saveCareerData(res.save);
+    }
     return { save: res.save, recovered: res.recovered };
   }
 
@@ -92,19 +156,35 @@ export async function saveCareerData(save: SaveDataV2): Promise<void> {
     ...save,
     updatedAt: Date.now(),
   };
-  writeFallbackLs(stamped);
+  const lsOk = writeFallbackLs(stamped);
+  let idbOk = false;
+
   try {
     const db = await openSaveDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const putReq = store.put(stamped, MAIN_KEY);
-      putReq.onsuccess = () => resolve();
-      putReq.onerror = () => reject(putReq.error);
-    });
-    db.close();
-  } catch {
-    // Fallback localStorage already written
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        const putReq = store.put(stamped, MAIN_KEY);
+        putReq.onsuccess = () => resolve();
+        putReq.onerror = () => reject(putReq.error);
+      });
+      idbOk = true;
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    logStorageOnce(err);
+  }
+
+  if (idbOk || lsOk) {
+    consecutiveWriteFailures = 0;
+    void requestPersistentStorage();
+  } else {
+    consecutiveWriteFailures += 1;
+    if (consecutiveWriteFailures >= 2) {
+      storageFailureCallback?.('Progress could not be saved.');
+    }
   }
 }
 

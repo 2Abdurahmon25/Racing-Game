@@ -1,10 +1,11 @@
 import { CarSpec, EffectiveCarStats } from '../cars';
 import { DrivingAssists, SurfaceType } from '../types';
+import { TUNING } from './tuning';
 
 /** Fuel floor at or below which boost cuts off and locks out. */
-export const BOOST_CUTOFF_THRESHOLD = 3;
+export const BOOST_CUTOFF_THRESHOLD = TUNING.nitro.cutoffThreshold;
 /** Minimum charge required before a locked-out tank can boost again. */
-export const BOOST_REARM_THRESHOLD = 30;
+export const BOOST_REARM_THRESHOLD = TUNING.nitro.rearmThreshold;
 
 export interface SurfaceGripProfile {
   surface: SurfaceType;
@@ -84,6 +85,7 @@ export interface VehiclePhysicsInput {
   left: boolean;
   right: boolean;
   boost: boolean;
+  handbrake?: boolean;
   analogSteer?: number;    // -1..1 optional gamepad steering
   analogThrottle?: number; // 0..1 optional gamepad throttle
   analogBrake?: number;    // 0..1 optional gamepad brake
@@ -102,6 +104,7 @@ export interface VehiclePhysicsStepResult {
   boostLocked: boolean;
   boostSurge: number;
   steerInputSmoothed: number;
+  isHydroplaning?: boolean;
 }
 
 /**
@@ -191,15 +194,19 @@ export function computeVehicleDynamicsStep(params: {
   if (wantBoost) {
     if (!wasBoosting) {
       // Explosive ignition kick when firing a fresh nitro charge
-      boostSurge = Math.min(1, 0.72 + Math.min(0.28, boostFuel / 160));
+      boostSurge = Math.min(1, TUNING.longitudinal.boostIgnitionBase + Math.min(0.28, boostFuel / 160));
     } else {
-      boostSurge = Math.max(0, boostSurge - dt * 2.1);
+      boostSurge = Math.max(0, boostSurge - dt * TUNING.longitudinal.boostSurgeDecay);
     }
     boostFuel = Math.max(0, boostFuel - stats.boostDrain * dt);
     if (boostFuel <= BOOST_CUTOFF_THRESHOLD) boostLocked = true;
   } else {
-    boostSurge = Math.max(0, boostSurge - dt * 5.0);
-    boostFuel = Math.min(100, boostFuel + 16.5 * dt);
+    boostSurge = Math.max(0, boostSurge - dt * TUNING.longitudinal.boostSurgeOffDecay);
+    const driftEarn =
+      Math.abs(driftAngle) > 0.14 && speedMag > 10
+        ? TUNING.nitro.driftEarnPerSecBase * Math.min(2.2, Math.abs(driftAngle) / 0.22)
+        : 0;
+    boostFuel = Math.min(100, boostFuel + (TUNING.nitro.passiveRechargePerSec + driftEarn) * dt);
     if (boostLocked && boostFuel >= BOOST_REARM_THRESHOLD) boostLocked = false;
   }
 
@@ -209,8 +216,13 @@ export function computeVehicleDynamicsStep(params: {
     : (input.left ? 1 : 0) - (input.right ? 1 : 0);
 
   // High-speed steering sensitivity taper prevents twitchy oscillations at 150+ mph
-  const highSpeedSteerDamp = 1 - Math.min(0.24, Math.max(0, (speedMag - 24) / 60));
-  const rackRate = rawSteer === 0 ? 11.8 : 8.4;
+  const highSpeedSteerDamp =
+    1 -
+    Math.min(
+      TUNING.steering.highSpeedDampMax,
+      Math.max(0, (speedMag - TUNING.steering.highSpeedDampStart) / TUNING.steering.highSpeedDampSpan),
+    );
+  const rackRate = rawSteer === 0 ? TUNING.steering.rackReturnRate : TUNING.steering.rackTurnRate;
   const targetRack = rawSteer * highSpeedSteerDamp;
   const steerInputSmoothed =
     params.steerInputSmoothed +
@@ -218,7 +230,7 @@ export function computeVehicleDynamicsStep(params: {
 
   // Steering assist gently helps stabilize excessive oversteer and aligns slightly with road direction
   let assistYawCorrection = 0;
-  if (assists.steeringAssist && speedMag > 10) {
+  if (assists.steeringAssist && speedMag > 10 && !input.handbrake) {
     if (Math.abs(driftAngle) > 0.22 && Math.abs(rawSteer) < 0.2) {
       assistYawCorrection = -driftAngle * 1.4 * dt;
     } else if (Math.abs(rawSteer) < 0.1 && Math.abs(trackYawOffset) < 0.45) {
@@ -230,8 +242,11 @@ export function computeVehicleDynamicsStep(params: {
   let weightTransfer = 0;
   if (wantBoost) weightTransfer = 1.0;
   else if (throttleAmt > 0.1) weightTransfer = 0.62 * throttleAmt;
-  else if (brakeAmt > 0.1 && prevFwdVel > 1) weightTransfer = -0.92 * brakeAmt;
+  else if ((brakeAmt > 0.1 || input.handbrake) && prevFwdVel > 1) weightTransfer = -0.92 * Math.max(brakeAmt, input.handbrake ? 0.85 : 0);
   else if (prevFwdVel > 12) weightTransfer = -0.22; // subtle lift-off nose tuck helps hairpin rotation
+
+  // Hydroplaning on deep water crossings above threshold speed
+  const isHydroplaning = surface === 'water' && speedMag > TUNING.grip.hydroplaneSpeedThreshold;
 
   // Aero downforce builds quadratically with speed, planting high-speed F1/hypercars firmly
   const speedNorm = Math.min(1.6, speedMag / 37);
@@ -241,9 +256,16 @@ export function computeVehicleDynamicsStep(params: {
 
   // Front axle turn-in bite benefits from braking/lift-off nose load (trail braking!)
   const trailBrakeBite = weightTransfer < -0.1 ? 1 + Math.min(0.24, -weightTransfer * 0.24) : 1;
-  const speedFactor = Math.min(1, Math.max(speedMag, Math.abs(fallbackSpeed)) / 9.2);
+  const speedFactor = Math.min(1, Math.max(speedMag, Math.abs(fallbackSpeed)) / TUNING.steering.speedFactorRef);
   const turnDir = prevFwdVel >= -0.25 ? 1 : -1;
-  const surfTurnMult = surface === 'water' ? 0.84 : surface === 'alpine-ice' ? 0.78 : surface === 'sand' ? 0.9 : 1.0;
+  const surfTurnMult =
+    surface === 'water'
+      ? (isHydroplaning ? TUNING.grip.hydroplaneSteerMult : 0.84)
+      : surface === 'alpine-ice'
+        ? 0.78
+        : surface === 'sand'
+          ? 0.9
+          : 1.0;
 
   const highSpeedDriftBonus =
     speedMag > 15 ? 1 + Math.min(0.28, (speedMag - 15) * 0.015) : 1;
@@ -256,7 +278,11 @@ export function computeVehicleDynamicsStep(params: {
     lowSpeedAgility *
     highSpeedDriftBonus;
 
-  const yawDelta = steerInputSmoothed * turnRate * dt + assistYawCorrection;
+  const handbrakeYaw =
+    input.handbrake && speedMag > 6
+      ? steerInputSmoothed * TUNING.steering.handbrakeYawImpulse * speedFactor * dt
+      : 0;
+  const yawDelta = steerInputSmoothed * turnRate * dt + handbrakeYaw + assistYawCorrection;
   const nextYaw = yaw + yawDelta;
 
   // Decompose world velocity into UPDATED vehicle frame so turning creates true lateral slip!
@@ -299,12 +325,17 @@ export function computeVehicleDynamicsStep(params: {
       fwdVel > 0
         ? stats.brakingPower * 1.1 * surf.brakeMult * effectiveWeatherGrip * absBonus * brakeAmt
         : 20 * brakeAmt;
-    fwdVel = Math.max(-13, fwdVel - brakeRate * dt);
+    fwdVel = Math.max(TUNING.longitudinal.reverseMaxSpeed, fwdVel - brakeRate * dt);
   } else {
-    const aeroDrag = speedNorm * speedNorm * 0.28;
+    const aeroDrag = speedNorm * speedNorm * TUNING.longitudinal.aeroDragCoef;
     const drag = surf.rollingDrag + aeroDrag;
     fwdVel *= Math.exp(-drag * dt);
-    if (Math.abs(fwdVel) < 0.15) fwdVel = 0;
+    if (Math.abs(fwdVel) < TUNING.longitudinal.stopDeadband) fwdVel = 0;
+  }
+
+  // Handbrake scrubs modest forward speed to pitch the tail cleanly into hairpins
+  if (input.handbrake && fwdVel > 4) {
+    fwdVel *= Math.exp(-1.15 * dt);
   }
 
   // Additional off-road drag when not using rally vehicle / boost
@@ -320,9 +351,11 @@ export function computeVehicleDynamicsStep(params: {
     absDrift > 0.08 && Math.sign(steerInputSmoothed) === Math.sign(driftAngle);
   const brakingSlide = assists.brakingAssist ? 0.54 : 0.88;
   const driftTrigger =
-    speedMag > 13 && (steeringEffort > 0.28 || brakeAmt > 0.18)
-      ? Math.min(1, (speedMag - 13) / 20) * Math.max(steeringEffort, brakeAmt * brakingSlide)
-      : 0;
+    input.handbrake && speedMag > 6
+      ? 1.0
+      : speedMag > 13 && (steeringEffort > 0.28 || brakeAmt > 0.18)
+        ? Math.min(1, (speedMag - 13) / 20) * Math.max(steeringEffort, brakeAmt * brakingSlide)
+        : 0;
 
   // Tires peak around ~0.18 rad slip then decay smoothly so sustained 360° carousel drifts feel buttery
   const slipNorm = Math.min(1.65, absDrift / 0.18);
@@ -332,25 +365,31 @@ export function computeVehicleDynamicsStep(params: {
       : Math.max(0.68, 1.10 - (slipNorm - 1.0) * 0.54);
 
   // Counter-steering naturally restores rear lateral stability so you can catch slides effortlessly
-  const counterSteerRecover = isCounterSteering ? 1.24 : 1.0;
+  const counterSteerRecover = isCounterSteering ? TUNING.grip.counterSteerRecover : 1.0;
   // Sustained cornering scrub prevents excessive uncommanded sliding out of circles
-  const tcsGripBoost = assists.tractionControl ? 1.14 : 1.0;
+  const tcsGripBoost = assists.tractionControl ? TUNING.grip.tcsGripBoost : 1.0;
+  const handbrakeGrip = input.handbrake ? TUNING.steering.handbrakeGripMult : 1.0;
+  const hydroplaneGrip = isHydroplaning ? TUNING.grip.hydroplaneGripMult : 1.0;
   const baseLatGrip =
     stats.driftGrip *
-    2.52 *
+    TUNING.grip.baseLatGripMult *
     surf.latGripMult *
     effectiveWeatherGrip *
     aeroDownforceGrip *
     tcsGripBoost *
     pacejkaFactor *
-    counterSteerRecover;
+    counterSteerRecover *
+    handbrakeGrip *
+    hydroplaneGrip;
   const slipLatGrip =
     stats.driftGrip *
-    0.76 *
+    TUNING.grip.slipLatGripMult *
     surf.latGripMult *
     effectiveWeatherGrip *
-    (assists.tractionControl ? 1.14 : 0.96) *
-    counterSteerRecover;
+    (assists.tractionControl ? TUNING.grip.tcsGripBoost : 0.96) *
+    counterSteerRecover *
+    handbrakeGrip *
+    hydroplaneGrip;
   const activeLatGrip = baseLatGrip + (slipLatGrip - baseLatGrip) * driftTrigger;
 
   latVel *= Math.exp(-activeLatGrip * dt);
@@ -390,5 +429,6 @@ export function computeVehicleDynamicsStep(params: {
     boostLocked,
     boostSurge,
     steerInputSmoothed,
+    isHydroplaning,
   };
 }

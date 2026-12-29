@@ -1,3 +1,4 @@
+import { TUNING } from '../physics/tuning';
 import { ChaseCameraPreset, DifficultyLevel, GraphicsQuality, KeyBindings, LocalPreferences, PhysicsBackendMode } from '../types';
 
 const PREFS_KEY = 'salmon_drift_prefs_v2';
@@ -109,9 +110,9 @@ export function loadLocalPreferences(): LocalPreferences {
         cameraPreset: validCams.includes(parsed.ui?.cameraPreset as ChaseCameraPreset)
           ? (parsed.ui?.cameraPreset as ChaseCameraPreset)
           : def.ui.cameraPreset,
-        cameraFov: clampRange(parsed.ui?.cameraFov, 56, 86, def.ui.cameraFov),
-        cameraShake: clampRange(parsed.ui?.cameraShake, 0, 1.5, def.ui.cameraShake),
-        cameraSmoothness: clampRange(parsed.ui?.cameraSmoothness, 0.5, 1.6, def.ui.cameraSmoothness),
+        cameraFov: clampRange(parsed.ui?.cameraFov, TUNING.camera.fovMin, TUNING.camera.fovMax, def.ui.cameraFov),
+        cameraShake: clampRange(parsed.ui?.cameraShake, TUNING.camera.shakeMin, TUNING.camera.shakeMax, def.ui.cameraShake),
+        cameraSmoothness: clampRange(parsed.ui?.cameraSmoothness, TUNING.camera.smoothMin, TUNING.camera.smoothMax, def.ui.cameraSmoothness),
         showTelemetryBar: Boolean(parsed.ui?.showTelemetryBar ?? def.ui.showTelemetryBar),
         graphicsQuality: (['low', 'medium', 'high', 'auto'] as GraphicsQuality[]).includes(
           parsed.ui?.graphicsQuality as GraphicsQuality,

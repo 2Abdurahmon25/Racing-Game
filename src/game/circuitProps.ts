@@ -71,7 +71,7 @@ interface StandSpec {
 }
 
 function buildGrandstand(
-  cfg: MapConfig,
+  _cfg: MapConfig,
   rand: () => number,
   accent: string,
 ): { group: THREE.Group; crowdMatrices: THREE.Matrix4[]; crowdColors: Float32Array } {
@@ -200,7 +200,6 @@ export function buildCircuitProps(
     stand.group.rotation.y = Math.atan2(-sm.nx * spec.side, -sm.nz * spec.side);
     worldGroup.add(stand.group);
 
-    const standMatrix = stand.group.matrixWorld.clone();
     stand.group.updateMatrixWorld(true);
     for (const m of stand.crowdMatrices) {
       const world = new THREE.Matrix4().multiplyMatrices(stand.group.matrixWorld, m);

@@ -1,0 +1,16 @@
+{
+  "name": "Salmon Drift",
+  "short_name": "Salmon Drift",
+  "description": "3D Drift & Circuit Racing with 24 biome circuits and 25 customizable cars.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#090c14",
+  "theme_color": "#f97316",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

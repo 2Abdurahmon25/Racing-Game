@@ -1,4 +1,7 @@
+import { TUNING } from '../physics/tuning';
 import { ChaseCameraPreset } from '../types';
+
+export const CAMERA_LIMITS = TUNING.camera;
 
 export const CHASE_CAMERA_ORDER: ChaseCameraPreset[] = [
   'chase',
@@ -28,10 +31,12 @@ export function clampCameraSettings(settings: {
   smoothness?: number;
 } {
   return {
-    fov: settings.fov !== undefined ? Math.max(52, Math.min(90, settings.fov)) : undefined,
-    shake: settings.shake !== undefined ? Math.max(0, Math.min(1.6, settings.shake)) : undefined,
+    fov: settings.fov !== undefined ? Math.max(CAMERA_LIMITS.fovMin, Math.min(CAMERA_LIMITS.fovMax, settings.fov)) : undefined,
+    shake: settings.shake !== undefined ? Math.max(CAMERA_LIMITS.shakeMin, Math.min(CAMERA_LIMITS.shakeMax, settings.shake)) : undefined,
     smoothness:
-      settings.smoothness !== undefined ? Math.max(0.45, Math.min(1.8, settings.smoothness)) : undefined,
+      settings.smoothness !== undefined
+        ? Math.max(CAMERA_LIMITS.smoothMin, Math.min(CAMERA_LIMITS.smoothMax, settings.smoothness))
+        : undefined,
   };
 }
 

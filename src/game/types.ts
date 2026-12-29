@@ -255,11 +255,13 @@ export interface ModeLiveStatus {
   countdownRemaining: number; // > 0 during 3-2-1-GO intro
   shortcutActive: boolean;
   offTrackWarning: boolean;
+  wrongWayWarning?: boolean;
   surface: SurfaceType;
   championshipRound?: number;
   championshipRoundsTotal?: number;
   championshipPoints?: number;
   sprintTargetSeconds?: number;
+  sprintMedal?: 'gold' | 'silver' | 'bronze' | null;
 }
 
 export interface ChampionshipStanding {

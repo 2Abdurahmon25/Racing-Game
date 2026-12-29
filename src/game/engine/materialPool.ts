@@ -33,6 +33,11 @@ export interface StandardMatSpec {
   polygonOffsetFactor?: number;
   polygonOffsetUnits?: number;
   envMapIntensity?: number;
+  toneMapped?: boolean;
+  fog?: boolean;
+  depthTest?: boolean;
+  metalnessMap?: THREE.Texture | null;
+  emissiveMap?: THREE.Texture | null;
 }
 
 export interface BasicMatSpec {
@@ -84,6 +89,11 @@ export class MaterialPool {
       spec.polygonOffsetFactor ?? 0,
       spec.polygonOffsetUnits ?? 0,
       quantNum(spec.envMapIntensity, 1.0),
+      spec.toneMapped === false ? 0 : 1,
+      spec.fog === false ? 0 : 1,
+      spec.depthTest === false ? 0 : 1,
+      texKey(spec.metalnessMap),
+      texKey(spec.emissiveMap),
     ].join('|');
 
     const cached = this.standardCache.get(key);
@@ -98,6 +108,7 @@ export class MaterialPool {
       transparent: spec.transparent ?? false,
       opacity: spec.opacity ?? 1.0,
       depthWrite: spec.depthWrite ?? true,
+      depthTest: spec.depthTest ?? true,
       side: spec.side ?? THREE.FrontSide,
       vertexColors: spec.vertexColors ?? false,
       flatShading: spec.flatShading ?? false,
@@ -105,11 +116,15 @@ export class MaterialPool {
       normalMap: spec.normalMap ?? null,
       roughnessMap: spec.roughnessMap ?? null,
       aoMap: spec.aoMap ?? null,
+      metalnessMap: spec.metalnessMap ?? null,
+      emissiveMap: spec.emissiveMap ?? null,
       alphaTest: spec.alphaTest ?? 0,
       polygonOffset: spec.polygonOffset ?? false,
       polygonOffsetFactor: spec.polygonOffsetFactor ?? 0,
       polygonOffsetUnits: spec.polygonOffsetUnits ?? 0,
       envMapIntensity: spec.envMapIntensity ?? 1.0,
+      toneMapped: spec.toneMapped ?? true,
+      fog: spec.fog ?? true,
     });
 
     this.standardCache.set(key, mat);
@@ -232,6 +247,11 @@ export function deduplicateTreeMaterials(
         polygonOffsetFactor: m.polygonOffsetFactor,
         polygonOffsetUnits: m.polygonOffsetUnits,
         envMapIntensity: m.envMapIntensity,
+        toneMapped: m.toneMapped,
+        fog: m.fog,
+        depthTest: m.depthTest,
+        metalnessMap: m.metalnessMap,
+        emissiveMap: m.emissiveMap,
       });
       if (pooled !== m) {
         m.dispose();

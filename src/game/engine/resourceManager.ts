@@ -1,17 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'meshoptimizer';
 import { GameTextures } from '../textures';
-
-/**
- * Creates a Three.js GLTFLoader configured with meshoptimizer's MeshoptDecoder
- * for fast loading of compressed .glb vehicles, wheels, spoilers, and props.
- */
-export function createOptimizedGltfLoader(): GLTFLoader {
-  const loader = new GLTFLoader();
-  loader.setMeshoptDecoder(MeshoptDecoder);
-  return loader;
-}
 
 /**
  * Safely disposes native/WASM subsystems (e.g., JoltPhysicsBackend) so
@@ -62,10 +50,16 @@ export function collectProtectedTextures(textures: GameTextures): Set<THREE.Text
   set.add(textures.broadleaf);
   set.add(textures.wheatCrop);
   set.add(textures.wildflower);
+  set.add(textures.stormGrate);
+  set.add(textures.manhole);
+  set.add(textures.laneArrow);
+  set.add(textures.concreteWeathered);
+  set.add(textures.stoneMasonry);
   set.add(textures.signs.speed);
   set.add(textures.signs.curve);
   set.add(textures.signs.crossing);
   set.add(textures.signs.highway);
+  set.add(textures.signs.clearance);
   return set;
 }
 

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { useModalFocus } from '../hooks/useModalFocus';
 import {
   Camera,
   ChevronRight,
@@ -46,6 +47,7 @@ export function ResultsModal({
   onNextRound,
   onExitToTitle,
 }: ResultsModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const isVictory = !finishSummary.failedReason && (finishSummary.won || finishSummary.position === 1);
   const isKmh = unitLabel === 'KM/H';
   const topSpeedDisp = isKmh ? Math.round(finishSummary.topSpeedMph * 1.60934) : finishSummary.topSpeedMph;
@@ -77,6 +79,38 @@ export function ResultsModal({
     Boolean(championship?.active) &&
     championship!.roundIndex < championship!.mapIds.length - 1 &&
     Boolean(onNextRound);
+
+  useModalFocus(dialogRef, {
+    initialFocusSelector: '[data-start="true"]',
+    onClose: onExitToTitle
+      ? () => onExitToTitle({} as React.MouseEvent<HTMLButtonElement>)
+      : undefined,
+  });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const synth = {} as React.MouseEvent<HTMLButtonElement>;
+      if (e.code === 'KeyR' && hasReplay) {
+        e.preventDefault();
+        onStartReplay(synth);
+      } else if (e.code === 'KeyP') {
+        e.preventDefault();
+        onEnterPhoto(synth);
+      } else if (e.code === 'KeyG') {
+        e.preventDefault();
+        onOpenGarage(synth);
+      } else if (e.code === 'Enter' && target?.tagName !== 'BUTTON') {
+        e.preventDefault();
+        if (hasNextChampRound && onNextRound) onNextRound(synth);
+        else onRestart(synth);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hasNextChampRound, hasReplay, onEnterPhoto, onNextRound, onOpenGarage, onRestart, onStartReplay]);
 
   // Real XP progress within current driver level
   const displayLevel = rewards?.newLevel ?? 1;
@@ -110,7 +144,14 @@ export function ResultsModal({
 
   return (
     <div className="fixed inset-0 z-20 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[3px]">
-      <div className="animate-glass-in relative flex max-h-[92vh] w-full max-w-[540px] flex-col gap-3 overflow-y-auto rounded-2xl border border-white/18 bg-[#18202c]/90 p-5 text-center shadow-[0_32px_80px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-xl sm:p-6">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Race Results"
+        tabIndex={-1}
+        className="animate-glass-in relative flex max-h-[92vh] w-full max-w-[540px] flex-col gap-3 overflow-y-auto select-text rounded-2xl border border-white/18 bg-[#18202c]/90 p-5 text-center shadow-[0_32px_80px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-xl sm:p-6"
+      >
         {/* Top Metadata & Gold VICTORY Banner */}
         <div className="flex flex-col items-center">
           <span className="text-[10px] font-bold tracking-[0.2em] text-amber-300/95 uppercase">

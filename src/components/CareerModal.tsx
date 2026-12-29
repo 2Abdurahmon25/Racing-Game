@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Award, CheckCircle2, Flame, Infinity as InfinityIcon, Trophy, X } from 'lucide-react';
 import { CAR_CATALOG } from '../game/cars';
 import { formatPrecisionTime, formatTime } from '../game/formatters';
@@ -9,6 +9,7 @@ import {
   getDailyChallenges,
 } from '../game/progression/career';
 import { SaveDataV2, xpRequiredForLevel } from '../game/storage/saveSchema';
+import { useModalFocus } from '../hooks/useModalFocus';
 
 interface CareerModalProps {
   save: SaveDataV2;
@@ -20,6 +21,8 @@ type CareerTab = 'overview' | 'daily' | 'achievements' | 'titles' | 'records';
 
 export function CareerModal({ save, onSelectTitle, onClose }: CareerModalProps) {
   const [tab, setTab] = useState<CareerTab>('overview');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocus(dialogRef, { onClose });
 
   const currLvlXp = xpRequiredForLevel(save.level);
   const nextLvlXp = xpRequiredForLevel(save.level + 1);
@@ -31,13 +34,16 @@ export function CareerModal({ save, onSelectTitle, onClose }: CareerModalProps) 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
       <div
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Career Log"
-        className="glass-panel-strong animate-glass-in flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl p-5 sm:p-6"
+        tabIndex={-1}
+        className="glass-panel-strong animate-glass-in flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl p-5 select-text sm:p-6"
       >
         <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
           <div>
-            <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
+            <span className="text-xs font-semibold tracking-[0.16em] text-amber-300/90 uppercase">
               Driver Progression · Local Save
             </span>
             <h2 className="font-display mt-0.5 text-2xl leading-none font-bold text-white sm:text-3xl">
@@ -90,7 +96,7 @@ export function CareerModal({ save, onSelectTitle, onClose }: CareerModalProps) 
               { id: 'daily', label: `Daily (${dailyDone}/${dailies.length})` },
               { id: 'achievements', label: `Achievements (${unlockedCount}/${ACHIEVEMENT_CATALOG.length})` },
               { id: 'titles', label: 'Titles' },
-              { id: 'records', label: 'Records (18)' },
+              { id: 'records', label: `Records (${MAP_CATALOG.length})` },
             ] as const
           ).map((t) => (
             <button

@@ -137,10 +137,14 @@ export class AutoQualityController {
     frameTimeMs: number,
     preference: GraphicsQuality,
     isSoftwareGl: boolean,
+    targetFrameMs = 16.67,
   ): ResolvedQualityTier | null {
     if (preference !== 'auto' || isSoftwareGl) return null;
 
-    if (frameTimeMs > 28) {
+    const slowThreshold = Math.max(24, targetFrameMs * 1.55);
+    const recoverThreshold = Math.max(15.5, targetFrameMs * 1.03);
+
+    if (frameTimeMs > slowThreshold) {
       this.slowAccumSec += dt;
       this.fastAccumSec = 0;
       if (this.slowAccumSec >= 2.2) {
@@ -154,7 +158,7 @@ export class AutoQualityController {
           return this.currentTier;
         }
       }
-    } else if (frameTimeMs < 15.5) {
+    } else if (frameTimeMs < recoverThreshold) {
       this.fastAccumSec += dt;
       this.slowAccumSec = 0;
       if (this.fastAccumSec >= 5.0) {

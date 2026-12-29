@@ -613,7 +613,7 @@ export function applyFresnelAndSSS(
          varying vec3 vRimWorldNormal;`,
       )
       .replace(
-        '#include <dithering_fragment>',
+        '#include <fog_fragment>',
         `vec3 _vDir = normalize(cameraPosition - vRimWorldPos);
          vec3 _nDir = normalize(vRimWorldNormal);
          float _fresnel = pow(1.0 - max(0.0, dot(_vDir, _nDir)), uRimPower);
@@ -623,7 +623,7 @@ export function applyFresnelAndSSS(
            float _wrap = clamp(0.45 - dot(_nDir, normalize(uSunDirW)), 0.0, 1.0);
            gl_FragColor.rgb += uSssColor * (_back * 0.8 + _wrap * 0.35) * uSssStrength;
          }
-         #include <dithering_fragment>`,
+         #include <fog_fragment>`,
       );
   };
   material.customProgramCacheKey = () =>
