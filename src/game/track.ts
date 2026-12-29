@@ -88,6 +88,38 @@ export interface RiverCrossing {
   blockades: RiverBlockade[];
 }
 
+export type SolidColliderKind =
+  | 'tree'
+  | 'rock'
+  | 'pole'
+  | 'building'
+  | 'island'
+  | 'barrier'
+  | 'brick';
+
+export interface SolidCollider {
+  id: number;
+  x: number;
+  z: number;
+  radius: number;
+  kind: SolidColliderKind;
+}
+
+export interface RoundaboutData {
+  index: number;
+  s: number;
+  x: number;
+  z: number;
+  outerRadius: number;
+  islandRadius: number;
+  laneWidth: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+  style: 'classic' | 'f1' | 'lego' | 'cartoon';
+}
+
 export interface TrackData {
   mapId: MapId;
   mapConfig: MapConfig;
@@ -101,6 +133,33 @@ export interface TrackData {
   clouds: CloudItem[];
   rivers: RiverCrossing[];
   shortcut: TrackShortcut | null;
+  roundabouts: RoundaboutData[];
+  solidColliders: SolidCollider[];
+}
+
+export function registerSolidCollider(
+  track: TrackData,
+  x: number,
+  z: number,
+  radius: number,
+  kind: SolidColliderKind,
+): void {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || radius <= 0.1) return;
+  for (let i = 0; i < track.solidColliders.length; i++) {
+    const c = track.solidColliders[i];
+    const dx = c.x - x;
+    const dz = c.z - z;
+    if (dx * dx + dz * dz < 1.0 && Math.abs(c.radius - radius) < 0.8) {
+      return;
+    }
+  }
+  track.solidColliders.push({
+    id: track.solidColliders.length + 1,
+    x,
+    z,
+    radius,
+    kind,
+  });
 }
 
 export const ROAD_HALF_WIDTH = 12.2;
@@ -123,7 +182,15 @@ function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): 
 
 const ROCK_COLORS = [0x9a5b3a, 0xb26d46, 0x844b2f, 0xa8643f, 0x764128];
 
-const VARIANT_MODES: RouteVariantMode[] = ['chicane', 'sweeper', 'reverse', 'split'];
+const VARIANT_MODES: RouteVariantMode[] = [
+  'chicane',
+  'sweeper',
+  'reverse',
+  'split',
+  'hairpin',
+  'chaos',
+  'switchback',
+];
 
 let routeSeedSeq = mulberry32(0x5a17d351);
 
@@ -149,6 +216,12 @@ export function describeRouteVariant(variantSeed?: number): RouteVariantInfo {
       ? 'SWEEPER'
       : mode === 'reverse'
       ? 'REVERSE'
+      : mode === 'hairpin'
+      ? 'HAIRPIN'
+      : mode === 'chaos'
+      ? 'WILD CHAOS'
+      : mode === 'switchback'
+      ? 'SWITCHBACK'
       : 'ALT SPLIT';
   return {
     seed: cleanSeed,
@@ -168,12 +241,24 @@ function buildVariantControlPoints(
 
   const rand = mulberry32(variant.seed ^ 0x2f6e2b1);
   const n = baseCtrl.length;
-  // Keep indices near start/finish (0, 1, n-1) anchored so the start grid stays crisp.
-  const pts: Vec2[] = baseCtrl.map((p, idx) => {
+
+  // Global stretch / aspect variation so every random route has a genuinely fresh silhouette
+  const scaleX = 0.88 + rand() * 0.28;
+  const scaleZ = 0.88 + rand() * 0.28;
+  const twistAmp = (rand() - 0.5) * 0.34;
+  const phaseA = rand() * Math.PI * 2;
+  const phaseB = rand() * Math.PI * 2;
+  const freqA = 2 + Math.floor(rand() * 3);
+  const freqB = 3 + Math.floor(rand() * 3);
+
+  // Keep indices near start/finish (0, 1, n-1) anchored so the 6-car start grid stays crisp.
+  const displaced: Vec2[] = baseCtrl.map((p, idx) => {
     if (idx <= 1 || idx >= n - 1) return { x: p.x, z: p.z };
-    const toCx = p.x - center.x;
-    const toCz = p.z - center.z;
+    const frac = idx / n;
+    const toCx = (p.x - center.x) * scaleX;
+    const toCz = (p.z - center.z) * scaleZ;
     const rLen = Math.hypot(toCx, toCz) || 1;
+    const baseR = Math.max(85, rLen);
     const rx = toCx / rLen;
     const rz = toCz / rLen;
     const tx = -rz;
@@ -182,34 +267,80 @@ function buildVariantControlPoints(
     let radialShift = 0;
     let tangShift = 0;
     if (variant.mode === 'sweeper') {
-      // Smooth wide arcs expanding/contracting around the basin
-      const wave = Math.sin((idx / n) * Math.PI * 2 + rand() * Math.PI);
-      radialShift = wave * (14 + rand() * 14);
-      tangShift = (rand() - 0.5) * 10;
+      const wave = Math.sin(frac * Math.PI * 2 * (freqA * 0.5) + phaseA);
+      radialShift = wave * (28 + rand() * 28) + (rand() - 0.5) * 18;
+      tangShift = (rand() - 0.5) * 24;
     } else if (variant.mode === 'chicane') {
-      // Alternating inward/outward S-bends on non-start sectors
       const sign = idx % 2 === 0 ? 1 : -1;
-      radialShift = sign * (12 + rand() * 14);
-      tangShift = (rand() - 0.5) * 8;
+      radialShift = sign * (24 + rand() * 26) + Math.sin(frac * Math.PI * freqB + phaseB) * 16;
+      tangShift = (rand() - 0.5) * 22;
+    } else if (variant.mode === 'hairpin') {
+      const isPin = idx % 3 === 0;
+      radialShift = isPin ? -(34 + rand() * 24) : 26 + rand() * 30;
+      tangShift = (rand() - 0.5) * 28;
+    } else if (variant.mode === 'switchback') {
+      const zig = Math.sin(frac * Math.PI * 2 * freqA + phaseA) * 34;
+      const zag = Math.cos(frac * Math.PI * 2 * freqB + phaseB) * 22;
+      radialShift = zig + zag * 0.5;
+      tangShift = (idx % 2 === 0 ? 1 : -1) * (12 + rand() * 18);
+    } else if (variant.mode === 'chaos') {
+      // Super-random organic wild route with dramatic lobes & corners
+      const w1 = Math.sin(frac * Math.PI * 2 * freqA + phaseA) * 28;
+      const w2 = Math.cos(frac * Math.PI * 2 * freqB + phaseB) * 24;
+      radialShift = w1 + w2 + (rand() - 0.5) * 44;
+      tangShift = (rand() - 0.5) * 38;
     } else if (variant.mode === 'split') {
-      // Asymmetric shift pulling one half inward and expanding the opposite flank
       const lobe = idx < n * 0.5 ? 1 : -1;
-      radialShift = lobe * (10 + rand() * 16) * (rand() < 0.72 ? 1 : -0.6);
-      tangShift = (rand() - 0.5) * 14;
+      radialShift = lobe * (24 + rand() * 34) * (rand() < 0.72 ? 1 : -0.75);
+      tangShift = (rand() - 0.5) * 28;
     } else {
-      // Reverse mode adds subtle fresh curves so it feels distinct even backwards
-      radialShift = (rand() - 0.5) * 18;
-      tangShift = (rand() - 0.5) * 10;
+      // Reverse mode adds bold fresh geometry so it feels like a brand-new circuit backwards
+      radialShift = (rand() - 0.5) * 42 + Math.sin(frac * Math.PI * freqA + phaseA) * 22;
+      tangShift = (rand() - 0.5) * 24;
     }
 
+    // Clamp radial pull so loop never collapses into its center or blows outside the terrain apron
+    const targetR = Math.max(78, Math.min(265, baseR + radialShift));
+    const twistAngle = Math.sin(frac * Math.PI * 2) * twistAmp;
+    const cosT = Math.cos(twistAngle);
+    const sinT = Math.sin(twistAngle);
+    const nx = rx * targetR + tx * tangShift;
+    const nz = rz * targetR + tz * tangShift;
     return {
-      x: p.x + rx * radialShift + tx * tangShift,
-      z: p.z + rz * radialShift + tz * tangShift,
+      x: center.x + nx * cosT - nz * sinT,
+      z: center.z + nx * sinT + nz * cosT,
     };
   });
 
+  // For hairpin/chaos/switchback inject 2-3 extra randomized S-bend control points for wild variety
+  const pts: Vec2[] = [];
+  for (let i = 0; i < displaced.length; i++) {
+    pts.push(displaced[i]);
+    if (
+      (variant.mode === 'chaos' || variant.mode === 'hairpin' || variant.mode === 'switchback') &&
+      i >= 2 &&
+      i < displaced.length - 2 &&
+      rand() < 0.36
+    ) {
+      const a = displaced[i];
+      const b = displaced[i + 1];
+      const mx = (a.x + b.x) * 0.5;
+      const mz = (a.z + b.z) * 0.5;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dLen = Math.hypot(dx, dz) || 1;
+      const px = -dz / dLen;
+      const pz = dx / dLen;
+      const swing = (rand() < 0.5 ? -1 : 1) * (20 + rand() * 24);
+      const candX = mx + px * swing;
+      const candZ = mz + pz * swing;
+      if (Math.hypot(candX - center.x, candZ - center.z) >= 72) {
+        pts.push({ x: candX, z: candZ });
+      }
+    }
+  }
+
   if (variant.mode === 'reverse') {
-    // Reverse the entire closed loop cleanly so no segment cuts across the center.
     return pts.reverse();
   }
   return pts;
@@ -589,7 +720,11 @@ export function buildTrack(
     { x: 17.0, z: -60, scale: 1.2, rotation: 1.2, kind: mapId === 'obsidian-coast' ? 'palm' : 'cactus', variant: 2 },
     { x: -15.5, z: -8, scale: 1.15, rotation: -0.3, kind: mapId === 'obsidian-coast' ? 'palm' : 'cactus', variant: 1 },
   ];
-  props.push(...heroProps);
+  for (const hp of heroProps) {
+    if (isClearOfRoad(hp.x, hp.z, ROAD_HALF_WIDTH + 3.2)) {
+      props.push(hp);
+    }
+  }
 
   const clouds: CloudItem[] = [];
   for (let i = 0; i < 18; i++) {
@@ -625,6 +760,8 @@ export function buildTrack(
         clouds,
         rivers: [],
         shortcut: null,
+        roundabouts: [],
+        solidColliders: [],
       },
       s,
     );
@@ -700,6 +837,148 @@ export function buildTrack(
     });
   });
 
+  // -------------------------------------------------------------------------
+  // v3.6: 360° Circle Drive-Arounds (Roundabouts / Carousel Loops) on EVERY map
+  // -------------------------------------------------------------------------
+  const lm = mapConfig.landmarkStyle;
+  const roundaboutStyle: RoundaboutData['style'] =
+    lm === 'f1' || lm === 'f1-tech' || lm === 'f1-night'
+      ? 'f1'
+      : lm === 'lego' || lm === 'toy'
+      ? 'lego'
+      : lm === 'cartoon'
+      ? 'cartoon'
+      : 'classic';
+
+  const baseTrackForSample: TrackData = {
+    mapId,
+    mapConfig,
+    variant,
+    samples,
+    totalLength,
+    roadHalfWidth: ROAD_HALF_WIDTH,
+    shoulderHalfWidth: SHOULDER_HALF_WIDTH,
+    obstacles,
+    props,
+    clouds,
+    rivers,
+    shortcut,
+    roundabouts: [],
+    solidColliders: [],
+  };
+
+  const rawRoundabouts =
+    mapConfig.roundabouts && mapConfig.roundabouts.length > 0
+      ? mapConfig.roundabouts
+      : [{ rel: 0.36 + (rand() - 0.5) * 0.08, outerRadius: 29, islandRadius: 8.8 }];
+
+  const roundabouts: RoundaboutData[] = [];
+  for (let i = 0; i < rawRoundabouts.length; i++) {
+    const bp = rawRoundabouts[i];
+    const relShift = variant.mode === 'standard' ? 0 : (rand() - 0.5) * 0.08;
+    let rel = Math.max(0.14, Math.min(0.86, bp.rel + relShift));
+    // Nudge roundabout away from rivers and shortcut entry/exit so neither overlaps the circle
+    for (let tries = 0; tries < 10; tries++) {
+      const sCand = wrapDistance(32 + rel * totalLength, totalLength);
+      const tooCloseToRiver = rivers.some((rv) => {
+        const d = Math.min(
+          wrapDistance(rv.s - sCand, totalLength),
+          wrapDistance(sCand - rv.s, totalLength),
+        );
+        return d < bp.outerRadius + rv.riverWidth * 0.7 + 12;
+      });
+      const tooCloseToShortcut = shortcut
+        ? Math.min(
+            wrapDistance(shortcut.entryS - sCand, totalLength),
+            wrapDistance(sCand - shortcut.entryS, totalLength),
+            wrapDistance(shortcut.exitS - sCand, totalLength),
+            wrapDistance(sCand - shortcut.exitS, totalLength),
+          ) < bp.outerRadius + 16
+        : false;
+      if (!tooCloseToRiver && !tooCloseToShortcut) break;
+      rel = ((rel + 0.085) % 0.72) + 0.14;
+    }
+    const sPos = wrapDistance(32 + rel * totalLength, totalLength);
+    const sm = sampleTrackAt(baseTrackForSample, sPos);
+    const outerRadius =
+      variant.mode === 'standard'
+        ? bp.outerRadius
+        : Math.max(26, Math.min(40, bp.outerRadius + (rand() - 0.5) * 5));
+    const islandRadius = Math.max(7.2, Math.min(outerRadius - 14.5, bp.islandRadius));
+    roundabouts.push({
+      index: i,
+      s: sPos,
+      x: sm.x,
+      z: sm.z,
+      outerRadius,
+      islandRadius,
+      laneWidth: outerRadius - islandRadius,
+      tx: sm.tx,
+      tz: sm.tz,
+      nx: sm.nx,
+      nz: sm.nz,
+      style: roundaboutStyle,
+    });
+  }
+
+  // Clear obstacles & props that sit inside any roundabout's drivable circular asphalt
+  for (const rb of roundabouts) {
+    const clearSq = (rb.outerRadius + 2.6) * (rb.outerRadius + 2.6);
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const ob = obstacles[i];
+      const dx = ob.x - rb.x;
+      const dz = ob.z - rb.z;
+      if (dx * dx + dz * dz < clearSq) obstacles.splice(i, 1);
+    }
+    for (let i = props.length - 1; i >= 0; i--) {
+      const pr = props[i];
+      const dx = pr.x - rb.x;
+      const dz = pr.z - rb.z;
+      if (dx * dx + dz * dz < clearSq) props.splice(i, 1);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // v3.6: Populate solidColliders so map objects are NEVER passable!
+  // -------------------------------------------------------------------------
+  const solidColliders: SolidCollider[] = [];
+  let colId = 1;
+
+  // 1) Central island monument of every 360° roundabout
+  for (const rb of roundabouts) {
+    solidColliders.push({
+      id: colId++,
+      x: rb.x,
+      z: rb.z,
+      radius: rb.islandRadius,
+      kind: 'island',
+    });
+  }
+
+  // 2) ALL roadside trees / palms / cacti / brick trees (previously had ZERO collision!)
+  for (const pr of props) {
+    const trunkR = pr.kind === 'palm' ? 0.92 * pr.scale : 0.85 * pr.scale;
+    solidColliders.push({
+      id: colId++,
+      x: pr.x,
+      z: pr.z,
+      radius: Math.max(0.75, Math.min(1.65, trunkR)),
+      kind: roundaboutStyle === 'lego' ? 'brick' : 'tree',
+    });
+  }
+
+  // 3) ALL non-edge boulders & cliffs (previously skipped by `!ob.onEdge`!)
+  for (const ob of obstacles) {
+    if (ob.onEdge) continue;
+    solidColliders.push({
+      id: colId++,
+      x: ob.x,
+      z: ob.z,
+      radius: Math.max(1.2, ob.radius * 0.88),
+      kind: roundaboutStyle === 'lego' ? 'brick' : 'rock',
+    });
+  }
+
   return {
     mapId,
     mapConfig,
@@ -713,6 +992,8 @@ export function buildTrack(
     clouds,
     rivers,
     shortcut,
+    roundabouts,
+    solidColliders,
   };
 }
 

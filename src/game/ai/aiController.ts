@@ -221,8 +221,22 @@ export function stepAiDriver(params: {
     if (r.aiStuckTimer > 0.95) {
       const roadYaw = yawFromForward(nearSelf.tx, nearSelf.tz);
       const safeLat = Math.max(-maxLane * 0.55, Math.min(maxLane * 0.55, nearSelf.lateral * 0.5));
-      const recoverX = nearSelf.x + nearSelf.nx * safeLat;
-      const recoverZ = nearSelf.z + nearSelf.nz * safeLat;
+      let recoverX = nearSelf.x + nearSelf.nx * safeLat;
+      let recoverZ = nearSelf.z + nearSelf.nz * safeLat;
+      // If recovery spot falls inside a roundabout central island, push safely into the ring lane
+      for (let ri = 0; ri < track.roundabouts.length; ri++) {
+        const rb = track.roundabouts[ri];
+        const dxR = recoverX - rb.x;
+        const dzR = recoverZ - rb.z;
+        const dR = Math.hypot(dxR, dzR);
+        const minSafeR = rb.islandRadius + 5.2;
+        if (dR < minSafeR) {
+          const outX = dR > 0.01 ? dxR / dR : rb.nx;
+          const outZ = dR > 0.01 ? dzR / dR : rb.nz;
+          recoverX = rb.x + outX * minSafeR;
+          recoverZ = rb.z + outZ * minSafeR;
+        }
+      }
       r.x += (recoverX - r.x) * Math.min(1, dt * 6.5);
       r.z += (recoverZ - r.z) * Math.min(1, dt * 6.5);
       const yawDiff = normalizeAngle(roadYaw - r.yaw);
@@ -361,6 +375,23 @@ export function stepAiDriver(params: {
       }
     }
 
+    for (let i = 0; i < track.solidColliders.length; i++) {
+      const col = track.solidColliders[i];
+      if (col.kind === 'island') continue;
+      const dx = col.x - r.x;
+      const dz = col.z - r.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < 32 * 32) {
+        const dotFwd = dx * rfx + dz * rfz;
+        if (dotFwd > 0 && dotFwd < 30) {
+          const colLat = findNearestTrackPoint(track, col.x, col.z, r.trackIndex).lateral;
+          if (Math.abs(colLat - nearSelf.lateral) < col.radius + 3.6) {
+            rockPush += (colLat >= nearSelf.lateral ? -1 : 1) * 5.8;
+          }
+        }
+      }
+    }
+
     targetLane += trafficPush + blockPush + sideSafetyPush + Math.max(-6.4, Math.min(6.4, rockPush));
   }
 
@@ -403,6 +434,38 @@ export function stepAiDriver(params: {
     tx = targetSample.x + targetSample.nx * r.aiTargetLane;
     tz = targetSample.z + targetSample.nz * r.aiTargetLane;
   }
+  // 360° roundabout island avoidance: smoothly orbit tangentially around the solid center monument
+  for (let i = 0; i < track.roundabouts.length; i++) {
+    const rb = track.roundabouts[i];
+    const carDx = r.x - rb.x;
+    const carDz = r.z - rb.z;
+    const distToRb = Math.hypot(carDx, carDz);
+    if (distToRb < rb.outerRadius + 28) {
+      const minSafeR = rb.islandRadius + 5.6;
+      const segX = tx - r.x;
+      const segZ = tz - r.z;
+      const segLenSq = segX * segX + segZ * segZ || 1;
+      const projT = Math.max(0, Math.min(1, ((rb.x - r.x) * segX + (rb.z - r.z) * segZ) / segLenSq));
+      const nearX = r.x + segX * projT;
+      const nearZ = r.z + segZ * projT;
+      const lineClearance = Math.hypot(nearX - rb.x, nearZ - rb.z);
+      if (lineClearance < minSafeR || distToRb < minSafeR + 1.5) {
+        const sideSign = nearSelf.lateral >= -0.5 ? 1 : -1;
+        const radX = distToRb > 0.1 ? carDx / distToRb : rb.nx * sideSign;
+        const radZ = distToRb > 0.1 ? carDz / distToRb : rb.nz * sideSign;
+        // Blend outward radial vector with forward track tangent for silky roundabout flow
+        const goalX = rb.x + radX * minSafeR + rb.nx * sideSign * 4.5 + rb.tx * 8.0;
+        const goalZ = rb.z + radZ * minSafeR + rb.nz * sideSign * 4.5 + rb.tz * 8.0;
+        const gx = goalX - rb.x;
+        const gz = goalZ - rb.z;
+        const gLen = Math.hypot(gx, gz) || 1;
+        const clampedR = Math.max(minSafeR, Math.min(rb.outerRadius - 4.0, gLen));
+        tx = rb.x + (gx / gLen) * clampedR;
+        tz = rb.z + (gz / gLen) * clampedR;
+      }
+    }
+  }
+
   const desiredYaw = yawFromForward(tx - r.x, tz - r.z);
   const yawDiff = normalizeAngle(desiredYaw - r.yaw);
 

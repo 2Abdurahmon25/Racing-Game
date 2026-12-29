@@ -84,9 +84,17 @@ export function resolveTerrainBiomeMode(mapIdOrStyle?: string): number {
     case 'redwood':
     case 'willow-countryside':
     case 'rural':
+    case 'lego-brick-town':
+    case 'lego':
+    case 'toon-sunshine-island':
+    case 'cartoon':
+    case 'monza-carousel-f1':
+    case 'f1':
       return 1;
     case 'golden-farmland':
     case 'farmland':
+    case 'toy-block-canyon':
+    case 'toy':
       return 2;
     case 'alpine-circuit':
     case 'alpine':
@@ -99,6 +107,10 @@ export function resolveTerrainBiomeMode(mapIdOrStyle?: string): number {
     case 'industrial':
     case 'neon-district':
     case 'neon':
+    case 'apex-ring-f1':
+    case 'f1-tech':
+    case 'marina-night-gp-f1':
+    case 'f1-night':
       return 4;
     case 'obsidian-coast':
     case 'coast':
@@ -414,10 +426,20 @@ function evalTerrainSample(
     h = h * (1 - bayMask * 0.96) - bayMask * 3.2;
   }
 
-  if (dRoad < flatApprWidth) {
+  // Flatten terrain smoothly under every 360° circle drive-around roundabout
+  let rbClear = 1.0;
+  for (let i = 0; i < track.roundabouts.length; i++) {
+    const rb = track.roundabouts[i];
+    const rDist = Math.hypot(wx - rb.x, wz - rb.z);
+    const localClear = smoothstep(rb.outerRadius + 4.5, rb.outerRadius + 24.0, rDist);
+    if (localClear < rbClear) rbClear = localClear;
+  }
+
+  if (dRoad < flatApprWidth || rbClear <= 0.001) {
     h = -0.07;
   } else {
-    h = -0.07 * (1 - roadClear) + h * roadClear;
+    const effClear = roadClear * rbClear;
+    h = -0.07 * (1 - effClear) + h * effClear;
   }
   h *= 1 - riverFlatten * 0.96;
 
@@ -705,38 +727,79 @@ export function buildCanyonRockFormations(
 ): Map<number, ObstacleVisualHandle> {
   const cfg = track.mapConfig;
   const obstacleHandles = new Map<number, ObstacleVisualHandle>();
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: textures.rock.map,
-    normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    roughnessMap: textures.rock.roughnessMap,
-    roughness: 0.95,
-    metalness: cfg.id === 'obsidian-coast' ? 0.14 : 0.04,
-  });
-  applyCanyonStrataShader(rockMat, sunDir, cfg.terrainColors, {
-    isRockOnly: true,
-    cacheTag: cfg.id,
-  });
+  const isLegoTheme = cfg.landmarkStyle === 'lego' || cfg.landmarkStyle === 'toy';
+  const isF1Theme =
+    cfg.landmarkStyle === 'f1' || cfg.landmarkStyle === 'f1-tech' || cfg.landmarkStyle === 'f1-night';
+  const rockMat = isLegoTheme
+    ? new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.24,
+        metalness: 0.04,
+      })
+    : isF1Theme
+      ? new THREE.MeshStandardMaterial({
+          color: cfg.landmarkStyle === 'f1-night' ? 0x3f4756 : 0xb9bec8,
+          roughness: 0.62,
+          metalness: 0.12,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: textures.rock.map,
+          normalMap: textures.rock.normalMap,
+          normalScale: new THREE.Vector2(1.15, 1.15),
+          roughnessMap: textures.rock.roughnessMap,
+          roughness: 0.95,
+          metalness: cfg.id === 'obsidian-coast' ? 0.14 : 0.04,
+        });
+  if (!isLegoTheme && !isF1Theme) {
+    applyCanyonStrataShader(rockMat, sunDir, cfg.terrainColors, {
+      isRockOnly: true,
+      cacheTag: cfg.id,
+    });
+  }
 
   const isBasalt = cfg.id === 'obsidian-coast';
   const optOpts = { stripVertexColors: true, stripUnusedUv1: true, stripTangent: true, quantize: true };
   // 3-Level LOD Geometries (High / Medium / Low-poly silhouette)
-  const boulderVariants = [
-    optimizeGeometry(createSandstoneBoulderGeo(1.1, isSoftwareGl ? 1 : 2), optOpts),
-    optimizeGeometry(createSandstoneBoulderGeo(3.7, isSoftwareGl ? 1 : 2), optOpts),
-    optimizeGeometry(createSandstoneBoulderGeo(7.3, isSoftwareGl ? 1 : 2), optOpts),
-  ];
-  const boulderLod1 = optimizeGeometry(createSandstoneBoulderGeo(2.3, 1), optOpts);
-  const boulderLod2 = optimizeGeometry(createSandstoneBoulderGeo(5.1, 0), optOpts);
+  const makeBrickGeo = () => {
+    const g = new THREE.BoxGeometry(1.75, 1.18, 1.75);
+    g.translate(0, 0.59, 0);
+    return optimizeGeometry(g, optOpts);
+  };
+  const makeBarrierGeo = () => {
+    const g = new THREE.BoxGeometry(1.55, 0.95, 1.55);
+    g.translate(0, 0.475, 0);
+    return optimizeGeometry(g, optOpts);
+  };
+  const brickGeo = isLegoTheme ? makeBrickGeo() : null;
+  const f1BlockGeo = isF1Theme ? makeBarrierGeo() : null;
+  const boulderVariants = isLegoTheme && brickGeo
+    ? [brickGeo, brickGeo, brickGeo]
+    : isF1Theme && f1BlockGeo
+      ? [f1BlockGeo, f1BlockGeo, f1BlockGeo]
+      : [
+          optimizeGeometry(createSandstoneBoulderGeo(1.1, isSoftwareGl ? 1 : 2), optOpts),
+          optimizeGeometry(createSandstoneBoulderGeo(3.7, isSoftwareGl ? 1 : 2), optOpts),
+          optimizeGeometry(createSandstoneBoulderGeo(7.3, isSoftwareGl ? 1 : 2), optOpts),
+        ];
+  const boulderLod1 = isLegoTheme || isF1Theme ? null : optimizeGeometry(createSandstoneBoulderGeo(2.3, 1), optOpts);
+  const boulderLod2 = isLegoTheme || isF1Theme ? null : optimizeGeometry(createSandstoneBoulderGeo(5.1, 0), optOpts);
 
-  const mesaVariants = [
-    optimizeGeometry(createSandstoneMesaGeo(0.9, isBasalt), optOpts),
-    optimizeGeometry(createSandstoneMesaGeo(4.2, isBasalt), optOpts),
-    optimizeGeometry(createSandstoneMesaGeo(8.5, isBasalt), optOpts),
-  ];
-  const mesaLod1 = optimizeGeometry(createSandstoneMesaGeo(2.1, isBasalt, 10), optOpts);
-  const mesaLod2 = optimizeGeometry(createSandstoneMesaGeo(6.4, isBasalt, 6), optOpts);
+  const mesaVariants = isLegoTheme && brickGeo
+    ? [brickGeo, brickGeo, brickGeo]
+    : isF1Theme && f1BlockGeo
+      ? [f1BlockGeo, f1BlockGeo, f1BlockGeo]
+      : [
+          optimizeGeometry(createSandstoneMesaGeo(0.9, isBasalt), optOpts),
+          optimizeGeometry(createSandstoneMesaGeo(4.2, isBasalt), optOpts),
+          optimizeGeometry(createSandstoneMesaGeo(8.5, isBasalt), optOpts),
+        ];
+  const mesaLod1 = isLegoTheme || isF1Theme ? null : optimizeGeometry(createSandstoneMesaGeo(2.1, isBasalt, 10), optOpts);
+  const mesaLod2 = isLegoTheme || isF1Theme ? null : optimizeGeometry(createSandstoneMesaGeo(6.4, isBasalt, 6), optOpts);
+  const legoPalette = [0xe63946, 0xffc300, 0x2563eb, 0x16a34a, 0xff6b00, 0x9333ea].map(
+    (hex) => new THREE.Color(hex),
+  );
+  const f1Palette = [0xdc2626, 0xf1f5f9, 0x334155, 0xe2e8f0].map((hex) => new THREE.Color(hex));
 
   interface PlacedRock {
     id: number | null;
@@ -819,6 +882,7 @@ export function buildCanyonRockFormations(
     [-16, -225, 22, 66, 1.5],
   ];
   for (let i = 0; i < sentinelSpecs.length; i++) {
+    if (isF1Theme) break;
     const [x, z, r, h, rot] = sentinelSpecs[i];
     if (nearestTrackDist(track, x, z) - r * 1.48 < track.roadHalfWidth + 5.5) {
       continue;
@@ -826,14 +890,14 @@ export function buildCanyonRockFormations(
     mesaBuckets[i % mesaVariants.length].push({
       id: null,
       x,
-      y: -1.5,
+      y: isLegoTheme ? -0.4 : -1.5,
       z,
       rx: 0,
-      ry: rot,
+      ry: isLegoTheme ? Math.round(rot / (Math.PI * 0.5)) * (Math.PI * 0.5) : rot,
       rz: 0,
-      sx: r,
-      sy: h * (cfg.id === 'golden-dunes' ? 0.68 : 1.0),
-      sz: r * 0.88,
+      sx: isLegoTheme ? r * 0.55 : r,
+      sy: isLegoTheme ? h * 0.48 : h * (cfg.id === 'golden-dunes' ? 0.68 : 1.0),
+      sz: isLegoTheme ? r * 0.5 : r * 0.88,
       castShadow: false,
     });
   }
@@ -920,10 +984,15 @@ export function buildCanyonRockFormations(
         cy += it.y;
         cz += it.z;
         dummy.position.set(it.x, it.y, it.z);
-        dummy.rotation.set(it.rx, it.ry, it.rz);
+        dummy.rotation.set(it.rx, isLegoTheme ? 0 : it.ry, it.rz);
         dummy.scale.set(it.sx, it.sy, it.sz);
         dummy.updateMatrix();
         inst0.setMatrixAt(idx, dummy.matrix);
+        if (isLegoTheme) {
+          inst0.setColorAt(idx, legoPalette[(it.id ?? idx) % legoPalette.length]);
+        } else if (isF1Theme) {
+          inst0.setColorAt(idx, f1Palette[(it.id ?? idx) % f1Palette.length]);
+        }
         if (inst1) inst1.setMatrixAt(idx, dummy.matrix);
         if (inst2) inst2.setMatrixAt(idx, dummy.matrix);
 
@@ -954,6 +1023,7 @@ export function buildCanyonRockFormations(
       }
 
       inst0.instanceMatrix.needsUpdate = true;
+      if (inst0.instanceColor) inst0.instanceColor.needsUpdate = true;
       inst0.computeBoundingBox();
       inst0.computeBoundingSphere();
       worldGroup.add(inst0);
@@ -983,30 +1053,32 @@ export function buildCanyonRockFormations(
   for (let v = 0; v < mesaVariants.length; v++) emitLodBucket(mesaVariants[v], mesaLod1, mesaLod2, mesaBuckets[v]);
   for (let v = 0; v < boulderVariants.length; v++) emitLodBucket(boulderVariants[v], boulderLod1, boulderLod2, boulderBuckets[v]);
 
-  // Scattered loose eroded scree stones hugging canyon shoulders & cliff bases (chunked & quantized)
-  const screeGeo = optimizeGeometry(createSandstoneBoulderGeo(12.4, 0), optOpts);
-  const screeEntries: Array<{ matrix: THREE.Matrix4 }> = [];
-  for (let i = 0; i < track.samples.length; i += 3) {
-    const sm = track.samples[i];
-    for (const side of [-1, 1]) {
-      const lat = track.roadHalfWidth + 6.8 + ((i * 19 + (side > 0 ? 7 : 3)) % 14) * 0.75;
-      const sx = sm.x + sm.nx * side * lat;
-      const sz = sm.z + sm.nz * side * lat;
-      if (nearestTrackDist(track, sx, sz) < track.roadHalfWidth + 5.0) continue;
-      const sc = 0.35 + ((i * 11) % 7) * 0.11;
-      dummy.position.set(sx, -0.08, sz);
-      dummy.rotation.set((i % 5) * 0.22, i * 1.7 + side, (i % 3) * 0.18);
-      dummy.scale.set(sc * 1.25, sc * 0.58, sc * 0.95);
-      dummy.updateMatrix();
-      screeEntries.push({ matrix: dummy.matrix.clone() });
+  // Scattered loose eroded scree stones hugging canyon shoulders & cliff bases (skipped on F1 and LEGO/toy themes)
+  if (!isF1Theme && !isLegoTheme) {
+    const screeGeo = optimizeGeometry(createSandstoneBoulderGeo(12.4, 0), optOpts);
+    const screeEntries: Array<{ matrix: THREE.Matrix4 }> = [];
+    for (let i = 0; i < track.samples.length; i += 3) {
+      const sm = track.samples[i];
+      for (const side of [-1, 1]) {
+        const lat = track.roadHalfWidth + 6.8 + ((i * 19 + (side > 0 ? 7 : 3)) % 14) * 0.75;
+        const sx = sm.x + sm.nx * side * lat;
+        const sz = sm.z + sm.nz * side * lat;
+        if (nearestTrackDist(track, sx, sz) < track.roadHalfWidth + 5.0) continue;
+        const sc = 0.35 + ((i * 11) % 7) * 0.11;
+        dummy.position.set(sx, -0.08, sz);
+        dummy.rotation.set((i % 5) * 0.22, i * 1.7 + side, (i % 3) * 0.18);
+        dummy.scale.set(sc * 1.25, sc * 0.58, sc * 0.95);
+        dummy.updateMatrix();
+        screeEntries.push({ matrix: dummy.matrix.clone() });
+      }
     }
+    const screeChunks = buildChunkedInstancedMeshes(screeGeo, rockMat, screeEntries, 165, {
+      castShadow: false,
+      receiveShadow: true,
+      minChunkEntries: 20,
+    });
+    for (const m of screeChunks) worldGroup.add(m);
   }
-  const screeChunks = buildChunkedInstancedMeshes(screeGeo, rockMat, screeEntries, 165, {
-    castShadow: false,
-    receiveShadow: true,
-    minChunkEntries: 20,
-  });
-  for (const m of screeChunks) worldGroup.add(m);
 
   return obstacleHandles;
 }

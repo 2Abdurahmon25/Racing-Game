@@ -8,8 +8,10 @@ import {
   Settings,
   Shuffle,
   SlidersHorizontal,
+  Sparkles,
   Trophy,
   Wrench,
+  X,
 } from 'lucide-react';
 import { CarSpec } from '../game/cars';
 import { MapConfig, MAP_CATALOG, MapId } from '../game/maps';
@@ -80,7 +82,9 @@ const CAM_OPTIONS: Array<{ id: ChaseCameraPreset; label: string }> = [
 ];
 
 const BIOME_FILTERS: Array<{ id: MapBiomeGroup | 'all'; label: string }> = [
-  { id: 'all', label: 'All (18)' },
+  { id: 'all', label: 'All (24)' },
+  { id: 'cartoon', label: 'LEGO & Toon' },
+  { id: 'f1', label: 'F1 GP' },
   { id: 'desert', label: 'Desert' },
   { id: 'coastal', label: 'Coast' },
   { id: 'mountain', label: 'Mountain' },
@@ -88,6 +92,16 @@ const BIOME_FILTERS: Array<{ id: MapBiomeGroup | 'all'; label: string }> = [
   { id: 'rural', label: 'Rural' },
   { id: 'snow', label: 'Snow' },
   { id: 'urban', label: 'Industrial' },
+];
+
+const V36_CHANGES = [
+  'v3.6.3 New Race HUD: 1-for-1 motorsport layout with Position + Trophy card, Live Leaderboard strip, top-center Lap Timer capsule with dynamic status pill, Drift Score & multiplier bar, tactical grid Minimap with compass arrow, Telemetry card, large circular analog Tachometer with G-gear badge, and segmented Nitro [N2O] bar.',
+  'Solid Object Collisions: Trees, palms, cacti, off-road rocks, buildings, brick arches, floodlight poles & roundabout islands are now physically solid with glancing bounce response.',
+  '360° Circle Drive-Arounds on ALL 24 Maps: Every circuit now features at least one full drivable circular roundabout with curbs, dashed ring lanes, and a unique central monument (F1 tracks have two giant carousels!).',
+  'Super-Random Routes: Expanded from 4 to 7 wild procedural modes (Chicane, Sweeper, Reverse, Alt Split, Hairpin, Switchback, Wild Chaos) with global stretch, twist & injected extra bends.',
+  '3 New Cartoon / LEGO Maps: Bricktown GP (studded LEGO city & castle roundabout), Toy Block Canyon (colorful primary mesas), and Toon Island (striped lighthouse & umbrellas).',
+  '3 New F1 Grand Prix Maps: Monza Carousel F1, Apex Ring F1, and Marina Night F1 with slick racing tarmac, continuous red/white FIA curbs, grandstands, floodlights & twin 360° carousels.',
+  'Upgraded Vehicle Physics: Dual-zone Pacejka grip curve, counter-steer recovery, lift-off nose tuck, trail-brake bite, stronger speed-scaled aero downforce & buttery 360° carousel drift stability.',
 ];
 
 function getMapBiome(mp: MapConfig): MapBiomeGroup {
@@ -117,6 +131,14 @@ function getMapBiome(mp: MapConfig): MapBiomeGroup {
     case 'neon-district':
     case 'iron-foundry':
       return 'urban';
+    case 'lego-brick-town':
+    case 'toy-block-canyon':
+    case 'toon-sunshine-island':
+      return 'cartoon';
+    case 'monza-carousel-f1':
+    case 'apex-ring-f1':
+    case 'marina-night-gp-f1':
+      return 'f1';
   }
 }
 
@@ -151,6 +173,7 @@ export function TitleScreen({
 }: TitleScreenProps) {
   const [biomeFilter, setBiomeFilter] = useState<MapBiomeGroup | 'all'>('all');
   const [showEnvControls, setShowEnvControls] = useState(false);
+  const [showChangelog, setShowChangelog] = useState(false);
 
   const activeMode = RACE_MODES.find((m) => m.id === selectedMode) ?? RACE_MODES[0];
   const filteredMaps = useMemo(
@@ -166,13 +189,19 @@ export function TitleScreen({
       {/* Top Floating Brand & Profile Bar */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-baseline gap-2.5">
+          <div className="flex items-center gap-2.5">
             <h1 className="font-display hud-shadow text-3xl leading-none font-bold tracking-tight text-white sm:text-5xl">
               SALMON <span className="text-amber-400">DRIFT</span>
             </h1>
-            <span className="hud-shadow font-display text-xs font-semibold tracking-[0.2em] text-amber-300/95 uppercase">
-              v3.5
-            </span>
+            <button
+              type="button"
+              data-testid="open-changelog-btn"
+              onClick={() => setShowChangelog(true)}
+              className="pointer-events-auto hud-glass flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 font-display text-[11px] font-bold tracking-[0.16em] text-amber-300 uppercase transition hover:border-amber-300/60 hover:text-amber-200"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>v3.6.3</span>
+            </button>
           </div>
           <p className="hud-shadow mt-1.5 flex items-center gap-1.5 truncate text-xs font-medium text-slate-200/90 sm:text-sm">
             <Compass className="h-3.5 w-3.5 shrink-0 text-amber-400/90" />
@@ -476,6 +505,48 @@ export function TitleScreen({
           {activeMode.description} · C Camera · P Pause · R Restart
         </p>
       </div>
+
+      {/* v3.6.3 Changelog Modal */}
+      {showChangelog && (
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-label="Salmon Drift v3.6.3 Changes"
+            className="glass-panel-strong animate-glass-in flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-hidden rounded-2xl p-5 sm:p-6"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300 uppercase">
+                  Release Notes
+                </span>
+                <h2 className="font-display mt-0.5 text-2xl font-bold text-white">
+                  Salmon Drift v3.6.3
+                </h2>
+              </div>
+              <button
+                type="button"
+                data-testid="close-changelog-btn"
+                onClick={() => setShowChangelog(false)}
+                className="glass-btn flex cursor-pointer items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-200"
+              >
+                <X className="h-4 w-4" />
+                <span>Close</span>
+              </button>
+            </div>
+            <ul className="glass-scroll space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed text-slate-200 sm:text-sm">
+              {V36_CHANGES.map((item, idx) => {
+                const [lead, ...rest] = item.split(':');
+                return (
+                  <li key={idx} className="rounded-xl border border-white/8 bg-white/4 px-3.5 py-2.5">
+                    <span className="font-bold text-amber-300">{lead}:</span>
+                    <span className="text-slate-200">{rest.join(':')}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

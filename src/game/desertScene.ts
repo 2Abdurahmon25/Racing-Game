@@ -104,15 +104,34 @@ import {
 export interface MinimapTrackData {
   mainLoop: Array<{ x: number; z: number }>;
   shortcutPath: Array<{ x: number; z: number }>;
+  roundabouts?: Array<{ x: number; z: number; outerRadius: number; islandRadius: number }>;
   routeVariantLabel?: string;
 }
 
 export interface MinimapRacerDot {
   x: number;
   z: number;
+  yaw?: number;
   isPlayer: boolean;
   eliminated: boolean;
 }
+
+export interface HudLeaderboardEntry {
+  id: string;
+  tag: string;
+  position: number;
+  isPlayer: boolean;
+  eliminated: boolean;
+}
+
+const RACER_NUMBER_TAGS: Record<string, string> = {
+  'ai-1': '#42',
+  'ai-2': '#18',
+  'ai-3': '#07',
+  'ai-4': '#24',
+  'ai-5': '#88',
+  player: 'YOU',
+};
 
 export interface HudLiveSnapshot {
   position: number;
@@ -128,6 +147,7 @@ export interface HudLiveSnapshot {
   gear: number;
   hitShake: number;
   driftDegrees: number;
+  driftHoldRatio: number;
   progress: number;
   elapsed: number;
   countdownRemaining: number;
@@ -142,6 +162,7 @@ export interface HudLiveSnapshot {
   crashCount: number;
   perf: PerformanceMetrics;
   racerDots: MinimapRacerDot[];
+  leaderboard: HudLeaderboardEntry[];
   modeStatus: ModeLiveStatus;
 }
 
@@ -887,6 +908,7 @@ export class DesertRaceEngine {
   private _desiredPos = new THREE.Vector3();
   private _desiredLook = new THREE.Vector3();
   private _racerDotsScratch: MinimapRacerDot[] = [];
+  private _leaderboardScratch: HudLeaderboardEntry[] = [];
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks, autostart = false) {
     this.container = container;
@@ -2240,7 +2262,13 @@ export class DesertRaceEngine {
         shortcutPath.push({ x: s.x, z: s.z });
       }
     }
-    return { mainLoop, shortcutPath, routeVariantLabel: this.track.variant.label };
+    const roundabouts = this.track.roundabouts.map((rb) => ({
+      x: rb.x,
+      z: rb.z,
+      outerRadius: rb.outerRadius,
+      islandRadius: rb.islandRadius,
+    }));
+    return { mainLoop, shortcutPath, roundabouts, routeVariantLabel: this.track.variant.label };
   }
 
   private resetState(phase: GamePhase): void {
@@ -3187,6 +3215,7 @@ export class DesertRaceEngine {
       this._racerDotsScratch = this.state.racers.map((r) => ({
         x: r.x,
         z: r.z,
+        yaw: r.yaw,
         isPlayer: r.isPlayer,
         eliminated: r.eliminated,
       }));
@@ -3196,10 +3225,32 @@ export class DesertRaceEngine {
         const dot = this._racerDotsScratch[i];
         dot.x = r.x;
         dot.z = r.z;
+        dot.yaw = r.yaw;
         dot.isPlayer = r.isPlayer;
         dot.eliminated = r.eliminated;
       }
     }
+
+    if (this._leaderboardScratch.length !== this.state.racers.length) {
+      this._leaderboardScratch = this.state.racers.map((r) => ({
+        id: r.id,
+        tag: r.isPlayer ? 'YOU' : RACER_NUMBER_TAGS[r.id] ?? `#${r.name.slice(0, 3).toUpperCase()}`,
+        position: r.position,
+        isPlayer: r.isPlayer,
+        eliminated: r.eliminated,
+      }));
+    } else {
+      for (let i = 0; i < this.state.racers.length; i++) {
+        const r = this.state.racers[i];
+        const entry = this._leaderboardScratch[i];
+        entry.id = r.id;
+        entry.tag = r.isPlayer ? 'YOU' : RACER_NUMBER_TAGS[r.id] ?? `#${r.name.slice(0, 3).toUpperCase()}`;
+        entry.position = r.position;
+        entry.isPlayer = r.isPlayer;
+        entry.eliminated = r.eliminated;
+      }
+    }
+    this._leaderboardScratch.sort((a, b) => a.position - b.position);
 
     this.callbacks.onHudTick({
       position: p.position,
@@ -3215,6 +3266,7 @@ export class DesertRaceEngine {
       gear,
       hitShake: Math.min(1, this.shakeTrauma + p.hitFlash * 0.65),
       driftDegrees,
+      driftHoldRatio: ms.activeDriftPoints > 0 ? Math.max(0, Math.min(1, ms.driftHoldTimer / 1.65)) : 0,
       progress: Math.max(0, Math.min(1, p.progress)),
       elapsed: this.state.elapsed,
       countdownRemaining: this.countdownRemaining,
@@ -3229,6 +3281,7 @@ export class DesertRaceEngine {
       crashCount: this.state.crashCount,
       perf: this.perfMonitor.getMetrics(),
       racerDots: this._racerDotsScratch,
+      leaderboard: this._leaderboardScratch,
       modeStatus: {
         mode: ms.mode,
         lap: Math.min(ms.totalLaps, p.lapsCompleted + 1),

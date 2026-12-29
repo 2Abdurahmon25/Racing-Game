@@ -1112,6 +1112,154 @@ export function buildRoadSurfaceAndDetails(
     }
   }
 
+  // ------------------------------------------------------------------ 7. 360° Roundabout Circle Drive-Arounds (EVERY map!)
+  for (const rb of track.roundabouts) {
+    // Wide seamless circular asphalt apron from island edge to outer wall
+    const ringGeo = new THREE.RingGeometry(rb.islandRadius - 0.6, rb.outerRadius + 0.2, 64, 1);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: rb.style === 'f1' ? 0x3b3f46 : rb.style === 'lego' ? 0x525a66 : 0x454a52,
+      map: textures.road.map,
+      roughness: rb.style === 'f1' ? 0.72 : 0.84,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    ringMesh.position.set(rb.x, 0.044, rb.z);
+    ringMesh.receiveShadow = true;
+    worldGroup.add(ringMesh);
+
+    // Outer circular lane line
+    const outerLineGeo = new THREE.RingGeometry(rb.outerRadius - 1.3, rb.outerRadius - 0.75, 64, 1);
+    outerLineGeo.rotateX(-Math.PI / 2);
+    const outerLineMat = makePaintMat(
+      rb.style === 'lego' ? 0xffd60a : rb.style === 'f1' ? 0xf8fafc : 0xeaecef,
+      `rb_out_${rb.index}`,
+      false,
+    );
+    const outerLine = new THREE.Mesh(outerLineGeo, outerLineMat);
+    outerLine.position.set(rb.x, 0.056, rb.z);
+    worldGroup.add(outerLine);
+
+    // Inner circular lane line framing the center island
+    const innerLineGeo = new THREE.RingGeometry(rb.islandRadius + 0.7, rb.islandRadius + 1.25, 48, 1);
+    innerLineGeo.rotateX(-Math.PI / 2);
+    const innerLine = new THREE.Mesh(innerLineGeo, outerLineMat);
+    innerLine.position.set(rb.x, 0.056, rb.z);
+    worldGroup.add(innerLine);
+
+    // Segmented raised curb ring around the central island (red/white F1, yellow/red LEGO, pink/white cartoon, stone/amber classic)
+    const curbColorA =
+      rb.style === 'f1'
+        ? 0xdc2626
+        : rb.style === 'lego'
+        ? 0xe62222
+        : rb.style === 'cartoon'
+        ? 0xec4899
+        : profile.curbAccentColor;
+    const curbColorB =
+      rb.style === 'f1'
+        ? 0xf8fafc
+        : rb.style === 'lego'
+        ? 0xfacc15
+        : rb.style === 'cartoon'
+        ? 0xffffff
+        : profile.curbBaseColor;
+
+    const segCount = 24;
+    const curbArcGeo = new THREE.BoxGeometry(1.15, 0.42, ((2 * Math.PI * rb.islandRadius) / segCount) * 0.96);
+    const curbMatA = new THREE.MeshStandardMaterial({ color: curbColorA, roughness: rb.style === 'lego' ? 0.35 : 0.72 });
+    const curbMatB = new THREE.MeshStandardMaterial({ color: curbColorB, roughness: rb.style === 'lego' ? 0.35 : 0.72 });
+    const curbInstA = new THREE.InstancedMesh(curbArcGeo, curbMatA, segCount / 2);
+    const curbInstB = new THREE.InstancedMesh(curbArcGeo, curbMatB, segCount / 2);
+    let ia = 0;
+    let ib = 0;
+    for (let s = 0; s < segCount; s++) {
+      const ang = (s / segCount) * Math.PI * 2;
+      const cx = rb.x + Math.cos(ang) * rb.islandRadius;
+      const cz = rb.z + Math.sin(ang) * rb.islandRadius;
+      dummy.position.set(cx, 0.21, cz);
+      dummy.rotation.set(0, -ang, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      if (s % 2 === 0) curbInstA.setMatrixAt(ia++, dummy.matrix);
+      else curbInstB.setMatrixAt(ib++, dummy.matrix);
+    }
+    curbInstA.computeBoundingSphere();
+    curbInstB.computeBoundingSphere();
+    worldGroup.add(curbInstA, curbInstB);
+
+    // Outer circular guard/curb ring around perimeter so the 360° drive-around boundary is unmistakable
+    const outerSegs = 36;
+    const outWallGeo = new THREE.BoxGeometry(0.95, 0.85, ((2 * Math.PI * rb.outerRadius) / outerSegs) * 0.92);
+    const outWallInstA = new THREE.InstancedMesh(outWallGeo, curbMatA, outerSegs / 2);
+    const outWallInstB = new THREE.InstancedMesh(outWallGeo, curbMatB, outerSegs / 2);
+    let oa = 0;
+    let ob = 0;
+    for (let s = 0; s < outerSegs; s++) {
+      const ang = (s / outerSegs) * Math.PI * 2;
+      // Leave clean drive-through entry & exit openings aligned with the main track road!
+      const lx = Math.cos(ang) * rb.outerRadius;
+      const lz = Math.sin(ang) * rb.outerRadius;
+      const latProj = Math.abs(lx * rb.nx + lz * rb.nz);
+      const alongProj = Math.abs(lx * rb.tx + lz * rb.tz);
+      if (latProj < track.roadHalfWidth + 1.8 && alongProj > rb.outerRadius * 0.45) {
+        dummy.scale.set(0.001, 0.001, 0.001);
+        dummy.position.set(rb.x, -5, rb.z);
+        dummy.updateMatrix();
+      } else {
+        dummy.position.set(rb.x + lx, 0.42, rb.z + lz);
+        dummy.rotation.set(0, -ang, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+      }
+      if (s % 2 === 0) outWallInstA.setMatrixAt(oa++, dummy.matrix);
+      else outWallInstB.setMatrixAt(ob++, dummy.matrix);
+    }
+    outWallInstA.computeBoundingSphere();
+    outWallInstB.computeBoundingSphere();
+    worldGroup.add(outWallInstA, outWallInstB);
+
+    // Dashed mid-lane ring guides showing the 360° orbit path
+    const dashCount = 24;
+    const dashR = (rb.islandRadius + rb.outerRadius) * 0.5;
+    const dashGeo = new THREE.PlaneGeometry(0.45, 3.2);
+    dashGeo.rotateX(-Math.PI / 2);
+    const dashMat = makePaintMat(rb.style === 'lego' ? 0xfacc15 : 0xe2e8f0, `rb_dash_${rb.index}`, false);
+    const dashInst = new THREE.InstancedMesh(dashGeo, dashMat, dashCount);
+    for (let s = 0; s < dashCount; s++) {
+      const ang = (s / dashCount) * Math.PI * 2;
+      dummy.position.set(rb.x + Math.cos(ang) * dashR, 0.058, rb.z + Math.sin(ang) * dashR);
+      dummy.rotation.set(0, -ang, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      dashInst.setMatrixAt(s, dummy.matrix);
+    }
+    dashInst.computeBoundingSphere();
+    worldGroup.add(dashInst);
+
+    // Raised central island plaza cap
+    const capGeo = new THREE.CylinderGeometry(rb.islandRadius - 0.35, rb.islandRadius - 0.1, 0.45, 32);
+    const capColor =
+      rb.style === 'lego'
+        ? 0x16a34a
+        : rb.style === 'cartoon'
+        ? 0xfde047
+        : rb.style === 'f1'
+        ? 0x1e5c2c
+        : track.mapConfig.apronColor;
+    const capMat = new THREE.MeshStandardMaterial({
+      color: capColor,
+      roughness: rb.style === 'lego' ? 0.32 : 0.85,
+    });
+    const capMesh = new THREE.Mesh(capGeo, capMat);
+    capMesh.position.set(rb.x, 0.22, rb.z);
+    capMesh.receiveShadow = true;
+    worldGroup.add(capMesh);
+  }
+
   return {
     handles: [{ uWetness, uDust, profile, roadMat, markingMats }],
     beaconMaterials,

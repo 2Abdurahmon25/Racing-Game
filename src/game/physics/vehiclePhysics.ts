@@ -226,30 +226,34 @@ export function computeVehicleDynamicsStep(params: {
     }
   }
 
-  // Weight transfer estimation: braking shifts load forward (+turn-in bite), throttle shifts rear (+traction)
+  // Weight transfer estimation: braking shifts load forward (+turn-in bite, looser tail), throttle squats rear (+traction)
   let weightTransfer = 0;
-  if (wantBoost) weightTransfer = 0.95;
-  else if (throttleAmt > 0.1) weightTransfer = 0.55 * throttleAmt;
-  else if (brakeAmt > 0.1 && prevFwdVel > 1) weightTransfer = -0.85 * brakeAmt;
+  if (wantBoost) weightTransfer = 1.0;
+  else if (throttleAmt > 0.1) weightTransfer = 0.62 * throttleAmt;
+  else if (brakeAmt > 0.1 && prevFwdVel > 1) weightTransfer = -0.92 * brakeAmt;
+  else if (prevFwdVel > 12) weightTransfer = -0.22; // subtle lift-off nose tuck helps hairpin rotation
 
-  // Aero downforce builds quadratically with speed, adding lateral grip & high-speed stability
-  const speedNorm = Math.min(1.5, speedMag / 37);
-  const aeroDownforceGrip = 1 + speedNorm * speedNorm * stats.downforceCoef * 0.34;
+  // Aero downforce builds quadratically with speed, planting high-speed F1/hypercars firmly
+  const speedNorm = Math.min(1.6, speedMag / 37);
+  const aeroDownforceGrip = 1 + speedNorm * speedNorm * stats.downforceCoef * 0.44;
+  // Slightly tighter steering rack ratio at low speeds for crisp 360° roundabout carving
+  const lowSpeedAgility = speedMag < 24 ? 1 + (1 - speedMag / 24) * 0.16 : 1.0;
 
-  // Front axle turn-in bite benefits slightly from braking nose-load (trail braking!)
-  const trailBrakeBite = weightTransfer < -0.1 ? 1 + Math.min(0.18, -weightTransfer * 0.18) : 1;
-  const speedFactor = Math.min(1, Math.max(speedMag, Math.abs(fallbackSpeed)) / 10);
+  // Front axle turn-in bite benefits from braking/lift-off nose load (trail braking!)
+  const trailBrakeBite = weightTransfer < -0.1 ? 1 + Math.min(0.24, -weightTransfer * 0.24) : 1;
+  const speedFactor = Math.min(1, Math.max(speedMag, Math.abs(fallbackSpeed)) / 9.2);
   const turnDir = prevFwdVel >= -0.25 ? 1 : -1;
   const surfTurnMult = surface === 'water' ? 0.84 : surface === 'alpine-ice' ? 0.78 : surface === 'sand' ? 0.9 : 1.0;
 
   const highSpeedDriftBonus =
-    speedMag > 16 ? 1 + Math.min(0.26, (speedMag - 16) * 0.014) : 1;
+    speedMag > 15 ? 1 + Math.min(0.28, (speedMag - 15) * 0.015) : 1;
   const turnRate =
     stats.turnRate *
     speedFactor *
     turnDir *
     surfTurnMult *
     trailBrakeBite *
+    lowSpeedAgility *
     highSpeedDriftBonus;
 
   const yawDelta = steerInputSmoothed * turnRate * dt + assistYawCorrection;
@@ -273,28 +277,32 @@ export function computeVehicleDynamicsStep(params: {
   const slipPenalty =
     assists.tractionControl
       ? 1.0
-      : Math.max(0.76, 1 - Math.max(0, Math.abs(driftAngle) - 0.18) * 0.55);
+      : Math.max(0.78, 1 - Math.max(0, Math.abs(driftAngle) - 0.19) * 0.52);
 
-  const surgeKick = wantBoost ? 1 + boostSurge * 0.24 : 1;
+  // Rear squat boosts longitudinal bite slightly out of corners & 360° carousel exits
+  const squatTractionBonus = weightTransfer > 0.25 ? 1 + weightTransfer * 0.08 : 1.0;
+  const surgeKick = wantBoost ? 1 + boostSurge * 0.26 : 1;
   const accelRate =
     (wantBoost ? stats.boostAccel * surgeKick : stats.accel * throttleAmt) *
     offroadRetention *
     awdTractionBonus *
+    squatTractionBonus *
     effectiveWeatherGrip *
     slipPenalty;
 
   if (throttleAmt > 0.05 || wantBoost) {
-    const headRoom = Math.max(0.18, 1 - Math.pow(Math.max(0, fwdVel) / Math.max(1, effectiveMaxSpd), 2.4));
-    fwdVel = Math.min(effectiveMaxSpd, fwdVel + accelRate * (wantBoost ? 1.0 : 0.45 + 0.55 * headRoom) * dt);
+    const headRoom = Math.max(0.2, 1 - Math.pow(Math.max(0, fwdVel) / Math.max(1, effectiveMaxSpd), 2.35));
+    fwdVel = Math.min(effectiveMaxSpd, fwdVel + accelRate * (wantBoost ? 1.0 : 0.48 + 0.52 * headRoom) * dt);
   } else if (brakeAmt > 0.05) {
-    const absBonus = assists.brakingAssist ? 1.12 : 1.0;
+    const absBonus = assists.brakingAssist ? 1.16 : 1.0;
     const brakeRate =
       fwdVel > 0
-        ? stats.brakingPower * surf.brakeMult * effectiveWeatherGrip * absBonus * brakeAmt
-        : 19 * brakeAmt;
-    fwdVel = Math.max(-12, fwdVel - brakeRate * dt);
+        ? stats.brakingPower * 1.1 * surf.brakeMult * effectiveWeatherGrip * absBonus * brakeAmt
+        : 20 * brakeAmt;
+    fwdVel = Math.max(-13, fwdVel - brakeRate * dt);
   } else {
-    const drag = surf.rollingDrag + speedNorm * 0.35;
+    const aeroDrag = speedNorm * speedNorm * 0.28;
+    const drag = surf.rollingDrag + aeroDrag;
     fwdVel *= Math.exp(-drag * dt);
     if (Math.abs(fwdVel) < 0.15) fwdVel = 0;
   }
@@ -305,36 +313,61 @@ export function computeVehicleDynamicsStep(params: {
     fwdVel *= Math.exp(-resistDrag * dt);
   }
 
-  // Lateral tire friction with smooth Pacejka-inspired slip peak & progressive breakaway
+  // Lateral tire friction with dual-zone Pacejka slip curve & silky counter-steer recovery
   const steeringEffort = Math.abs(steerInputSmoothed);
   const absDrift = Math.abs(driftAngle);
-  const brakingSlide = assists.brakingAssist ? 0.52 : 0.85;
+  const isCounterSteering =
+    absDrift > 0.08 && Math.sign(steerInputSmoothed) === Math.sign(driftAngle);
+  const brakingSlide = assists.brakingAssist ? 0.54 : 0.88;
   const driftTrigger =
-    speedMag > 14 && (steeringEffort > 0.3 || brakeAmt > 0.2)
-      ? Math.min(1, (speedMag - 14) / 22) * Math.max(steeringEffort, brakeAmt * brakingSlide)
+    speedMag > 13 && (steeringEffort > 0.28 || brakeAmt > 0.18)
+      ? Math.min(1, (speedMag - 13) / 20) * Math.max(steeringEffort, brakeAmt * brakingSlide)
       : 0;
 
-  // Tires peak around ~0.16 rad slip then gracefully fall off so slides feel controllable
-  const slipNorm = Math.min(1.6, absDrift / 0.16);
-  const pacejkaFactor = slipNorm <= 1.0 ? 0.94 + slipNorm * 0.12 : Math.max(0.66, 1.06 - (slipNorm - 1.0) * 0.58);
+  // Tires peak around ~0.18 rad slip then decay smoothly so sustained 360° carousel drifts feel buttery
+  const slipNorm = Math.min(1.65, absDrift / 0.18);
+  const pacejkaFactor =
+    slipNorm <= 1.0
+      ? 0.96 + slipNorm * 0.14
+      : Math.max(0.68, 1.10 - (slipNorm - 1.0) * 0.54);
 
-  const tcsGripBoost = assists.tractionControl ? 1.12 : 1.0;
+  // Counter-steering naturally restores rear lateral stability so you can catch slides effortlessly
+  const counterSteerRecover = isCounterSteering ? 1.24 : 1.0;
+  // Sustained cornering scrub prevents excessive uncommanded sliding out of circles
+  const tcsGripBoost = assists.tractionControl ? 1.14 : 1.0;
   const baseLatGrip =
-    stats.driftGrip * 2.38 * surf.latGripMult * effectiveWeatherGrip * aeroDownforceGrip * tcsGripBoost * pacejkaFactor;
+    stats.driftGrip *
+    2.52 *
+    surf.latGripMult *
+    effectiveWeatherGrip *
+    aeroDownforceGrip *
+    tcsGripBoost *
+    pacejkaFactor *
+    counterSteerRecover;
   const slipLatGrip =
-    stats.driftGrip * 0.7 * surf.latGripMult * effectiveWeatherGrip * (assists.tractionControl ? 1.12 : 0.94);
+    stats.driftGrip *
+    0.76 *
+    surf.latGripMult *
+    effectiveWeatherGrip *
+    (assists.tractionControl ? 1.14 : 0.96) *
+    counterSteerRecover;
   const activeLatGrip = baseLatGrip + (slipLatGrip - baseLatGrip) * driftTrigger;
 
   latVel *= Math.exp(-activeLatGrip * dt);
 
+  // Subtle cornering scrub only at extreme slip so tight 360° circles hold exhilarating momentum
+  if (absDrift > 0.26 && fwdVel > 12) {
+    fwdVel *= Math.exp(-(absDrift - 0.26) * 0.42 * dt);
+  }
+
   // Suspension pitch, roll, and terrain/curb heave micro-oscillation
   const targetPitch =
-    (wantBoost ? 0.048 + boostSurge * 0.024 : throttleAmt > 0.1 ? 0.022 * throttleAmt : brakeAmt > 0.1 && fwdVel > 1 ? -0.045 * brakeAmt : 0) *
+    (wantBoost ? 0.052 + boostSurge * 0.025 : throttleAmt > 0.1 ? 0.024 * throttleAmt : brakeAmt > 0.1 && fwdVel > 1 ? -0.052 * brakeAmt : 0) *
     (0.85 + stats.suspensionTravel * 0.2) +
     (surface === 'water' && fwdVel > 10 ? 0.032 : 0);
 
-  const lateralG = (latVel * 0.013 + steerInputSmoothed * 0.058) * speedFactor * (0.88 + stats.suspensionTravel * 0.18);
-  const targetRoll = Math.max(-0.088, Math.min(0.088, -lateralG));
+  const lateralG = (latVel * 0.015 + steerInputSmoothed * 0.064) * speedFactor * (0.86 + stats.suspensionTravel * 0.2);
+  const targetRoll = Math.max(-0.095, Math.min(0.095, -lateralG));
 
   const targetHeave =
     speedMag > 4

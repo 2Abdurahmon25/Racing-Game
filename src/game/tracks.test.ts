@@ -5,8 +5,8 @@ import { buildTrack, describeRouteVariant, findNearestShortcutPoint } from './tr
 import { sampleTerrainHeight } from './terrain';
 import { createInitialRaceState, getPlayerRacer, stepRace } from './raceLogic';
 
-test('all 18 circuits build valid closed splines, 3 rivers, and an inside shortcut', () => {
-  assert.equal(MAP_CATALOG.length, 18);
+test('all 24 circuits build valid closed splines, 3 rivers, 360° roundabouts, solid colliders, and an inside shortcut', () => {
+  assert.equal(MAP_CATALOG.length, 24);
   for (const cfg of MAP_CATALOG) {
     const track = buildTrack(cfg.id);
     assert.equal(track.mapId, cfg.id);
@@ -15,6 +15,19 @@ test('all 18 circuits build valid closed splines, 3 rivers, and an inside shortc
     assert.ok(track.shortcut !== null, `${cfg.id} missing shortcut`);
     assert.ok(track.shortcut!.samples.length >= 20);
     assert.ok(track.shortcut!.totalLength > 40);
+    assert.ok(track.roundabouts.length >= 1, `${cfg.id} missing 360° roundabout circle`);
+    assert.ok(
+      track.solidColliders.length >= track.roundabouts.length + track.props.length,
+      `${cfg.id} missing solid colliders for props/roundabout islands`,
+    );
+
+    // Ensure F1 maps have TWO giant 360° carousel drive-arounds
+    if (cfg.id.endsWith('-f1')) {
+      assert.ok(track.roundabouts.length >= 2, `${cfg.id} should have at least 2 F1 360° carousels`);
+      for (const rb of track.roundabouts) {
+        assert.ok(rb.outerRadius >= 33, `${cfg.id} F1 carousel should be wide`);
+      }
+    }
 
     // Ensure no edge obstacle sits directly on top of the shortcut road center
     for (const ob of track.obstacles) {
@@ -129,4 +142,37 @@ test('random route variants are deterministic per seed and distinct across seeds
   assert.ok(seenModes.size >= 2, 'route variants should produce multiple modes');
   assert.equal(describeRouteVariant(0).mode, 'standard');
   assert.equal(describeRouteVariant(0).label, 'CLASSIC');
+});
+
+test('v3.6 solid colliders block and bounce cars off trees and roundabout central islands', () => {
+  const track = buildTrack('lego-brick-town');
+  assert.ok(track.roundabouts.length >= 1);
+  const rb = track.roundabouts[0];
+  const islandCol = track.solidColliders.find((c) => c.kind === 'island');
+  const treeCol = track.solidColliders.find((c) => c.kind === 'brick' || c.kind === 'tree');
+  assert.ok(islandCol, 'expected solid roundabout central island collider');
+  assert.ok(treeCol, 'expected solid prop collider');
+
+  // Drive straight toward the central roundabout island and confirm car cannot pass through
+  const state = createInitialRaceState(track, 'playing', 'apex');
+  const player = getPlayerRacer(state);
+  player.x = islandCol.x;
+  player.z = islandCol.z + islandCol.radius + 0.8;
+  player.yaw = 0;
+  player.vx = 0;
+  player.vz = -28;
+  player.speed = 28;
+  const ev = stepRace(state, track, { forward: true, backward: false, left: false, right: false, boost: false }, 0.016);
+  const distAfter = Math.hypot(player.x - islandCol.x, player.z - islandCol.z);
+  assert.ok(distAfter >= islandCol.radius + 1.9, `expected bounce outside island (${distAfter.toFixed(2)})`);
+  assert.ok(ev.rockHitIntensity > 0, 'expected collision event on solid island hit');
+
+  // Drive onto a roundabout asphalt ring and verify car stays on road surface (not sand!)
+  player.x = rb.x + (rb.islandRadius + rb.outerRadius) * 0.5;
+  player.z = rb.z;
+  player.vx = 0;
+  player.vz = -18;
+  player.speed = 18;
+  stepRace(state, track, { forward: true, backward: false, left: false, right: false, boost: false }, 0.016);
+  assert.notEqual(player.surface, 'sand', '360° roundabout paved ring must count as road surface');
 });

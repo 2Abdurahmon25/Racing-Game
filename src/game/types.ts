@@ -58,11 +58,36 @@ export type MapId =
   | 'vermilion-gorge'
   | 'frostveil-tundra'
   | 'iron-foundry'
-  | 'willow-countryside';
+  | 'willow-countryside'
+  // v3.6 Cartoon / LEGO / Toy-Block Maps
+  | 'lego-brick-town'
+  | 'toy-block-canyon'
+  | 'toon-sunshine-island'
+  // v3.6 F1 Grand Prix Maps (with giant 360° circle drive-arounds)
+  | 'monza-carousel-f1'
+  | 'apex-ring-f1'
+  | 'marina-night-gp-f1';
 
-export type MapBiomeGroup = 'desert' | 'coastal' | 'mountain' | 'forest' | 'rural' | 'urban' | 'snow';
+export type MapBiomeGroup =
+  | 'desert'
+  | 'coastal'
+  | 'mountain'
+  | 'forest'
+  | 'rural'
+  | 'urban'
+  | 'snow'
+  | 'cartoon'
+  | 'f1';
 
-export type RouteVariantMode = 'standard' | 'chicane' | 'sweeper' | 'reverse' | 'split';
+export type RouteVariantMode =
+  | 'standard'
+  | 'chicane'
+  | 'sweeper'
+  | 'reverse'
+  | 'split'
+  | 'hairpin'
+  | 'chaos'
+  | 'switchback';
 
 export interface RouteVariantInfo {
   seed: number;

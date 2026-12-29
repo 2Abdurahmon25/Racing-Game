@@ -607,9 +607,20 @@ export function stepRace(
             Math.abs(nearScSurf.lateral) <= track.shortcut.roadHalfWidth,
         );
         const roadSurface = getTrackRoadSurface(track.mapId);
+        let onRoundaboutRoad = false;
+        for (let ri = 0; ri < track.roundabouts.length; ri++) {
+          const rb = track.roundabouts[ri];
+          const rdx = r.x - rb.x;
+          const rdz = r.z - rb.z;
+          const rDistSq = rdx * rdx + rdz * rdz;
+          if (rDistSq <= rb.outerRadius * rb.outerRadius && rDistSq >= rb.islandRadius * rb.islandRadius * 0.92) {
+            onRoundaboutRoad = true;
+            break;
+          }
+        }
         r.surface = r.inWater
           ? 'water'
-          : onScRoad || Math.abs(nearForSurf.lateral) <= track.roadHalfWidth
+          : onScRoad || onRoundaboutRoad || Math.abs(nearForSurf.lateral) <= track.roadHalfWidth
           ? roadSurface
           : 'sand';
 
@@ -750,8 +761,20 @@ export function stepRace(
         r.z = nearSc.z + nearSc.nz * sign * scMaxLat;
       }
     } else {
+      // Check if racer is inside any 360° circle drive-around roundabout
+      let activeRoundabout: (typeof track.roundabouts)[number] | null = null;
+      for (let ri = 0; ri < track.roundabouts.length; ri++) {
+        const rb = track.roundabouts[ri];
+        const rdx = r.x - rb.x;
+        const rdz = r.z - rb.z;
+        if (rdx * rdx + rdz * rdz <= (rb.outerRadius + 4.5) * (rb.outerRadius + 4.5)) {
+          activeRoundabout = rb;
+          break;
+        }
+      }
+
       const absLat = Math.abs(nearCheck.lateral);
-      if (absLat > track.roadHalfWidth) {
+      if (!activeRoundabout && absLat > track.roadHalfWidth) {
         const resist = r.isPlayer ? computeEffectiveCarStats(spec, state.playerUpgrades).offroadPenaltyResist : spec.offroadPenaltyResist;
         const offDrag = Math.exp(-(1.05 * (1 - resist * 0.55)) * dt);
         r.vx *= offDrag;
@@ -759,29 +782,59 @@ export function stepRace(
         r.speed *= offDrag;
       }
 
-      // Keep inside outer canyon corridor with glancing slide impulse (no sticky wall snagging)
-      const maxLat = SHOULDER_HALF_WIDTH - BUGGY_RADIUS;
-      if (absLat > maxLat) {
-        const sign = nearCheck.lateral >= 0 ? 1 : -1;
-        r.x = nearCheck.x + nearCheck.nx * sign * maxLat;
-        r.z = nearCheck.z + nearCheck.nz * sign * maxLat;
-        const vn = r.vx * nearCheck.nx * sign + r.vz * nearCheck.nz * sign;
-        if (vn > 0) {
-          r.vx -= nearCheck.nx * sign * vn * 1.18;
-          r.vz -= nearCheck.nz * sign * vn * 1.18;
-        }
-        const spdNow = Math.hypot(r.vx, r.vz);
-        if (spdNow > 10) {
-          r.vx *= 0.88;
-          r.vz *= 0.88;
-          r.speed *= 0.88;
-          if (r.isPlayer && r.collisionCooldown <= 0) {
-            events.rockHitIntensity = Math.max(events.rockHitIntensity, 0.5);
-            events.destructionHits.push({ x: r.x, z: r.z, kind: 'rock', intensity: 0.5 });
-            state.crashCount += 1;
-            r.hitFlash = 0.75;
-            r.damageLevel = Math.min(1, r.damageLevel + 0.08);
+      if (activeRoundabout) {
+        // Keep racer inside the circular 360° outer wall, EXCEPT leave seamless entry/exit along the main road!
+        const rdx = r.x - activeRoundabout.x;
+        const rdz = r.z - activeRoundabout.z;
+        const rDist = Math.hypot(rdx, rdz);
+        const maxR = activeRoundabout.outerRadius - BUGGY_RADIUS;
+        const inEntryExitCorridor = absLat <= SHOULDER_HALF_WIDTH - BUGGY_RADIUS;
+        if (rDist > maxR && rDist > 0.0001 && !inEntryExitCorridor) {
+          const onx = rdx / rDist;
+          const onz = rdz / rDist;
+          r.x = activeRoundabout.x + onx * maxR;
+          r.z = activeRoundabout.z + onz * maxR;
+          const vn = r.vx * onx + r.vz * onz;
+          if (vn > 0) {
+            r.vx -= onx * vn * 1.25;
+            r.vz -= onz * vn * 1.25;
+          }
+          r.vx *= 0.92;
+          r.vz *= 0.92;
+          r.speed = Math.hypot(r.vx, r.vz) * (r.speed < 0 ? -1 : 1);
+          if (r.isPlayer && Math.hypot(r.vx, r.vz) > 10 && r.collisionCooldown <= 0) {
+            events.rockHitIntensity = Math.max(events.rockHitIntensity, 0.42);
+            events.destructionHits.push({ x: r.x, z: r.z, kind: 'rock', intensity: 0.42 });
+            r.hitFlash = 0.6;
+            r.damageLevel = Math.min(1, r.damageLevel + 0.06);
             r.collisionCooldown = 0.28;
+          }
+        }
+      } else {
+        // Keep inside outer canyon corridor with glancing slide impulse (no sticky wall snagging)
+        const maxLat = SHOULDER_HALF_WIDTH - BUGGY_RADIUS;
+        if (absLat > maxLat) {
+          const sign = nearCheck.lateral >= 0 ? 1 : -1;
+          r.x = nearCheck.x + nearCheck.nx * sign * maxLat;
+          r.z = nearCheck.z + nearCheck.nz * sign * maxLat;
+          const vn = r.vx * nearCheck.nx * sign + r.vz * nearCheck.nz * sign;
+          if (vn > 0) {
+            r.vx -= nearCheck.nx * sign * vn * 1.18;
+            r.vz -= nearCheck.nz * sign * vn * 1.18;
+          }
+          const spdNow = Math.hypot(r.vx, r.vz);
+          if (spdNow > 10) {
+            r.vx *= 0.88;
+            r.vz *= 0.88;
+            r.speed *= 0.88;
+            if (r.isPlayer && r.collisionCooldown <= 0) {
+              events.rockHitIntensity = Math.max(events.rockHitIntensity, 0.5);
+              events.destructionHits.push({ x: r.x, z: r.z, kind: 'rock', intensity: 0.5 });
+              state.crashCount += 1;
+              r.hitFlash = 0.75;
+              r.damageLevel = Math.min(1, r.damageLevel + 0.08);
+              r.collisionCooldown = 0.28;
+            }
           }
         }
       }
@@ -828,10 +881,16 @@ export function stepRace(
         r.x += nx * overlap;
         r.z += nz * overlap;
 
-        const mul = r.isPlayer ? 0.48 : 0.65;
+        // Glancing bounce reflection along obstacle normal instead of dead stop
+        const vn = r.vx * nx + r.vz * nz;
+        if (vn < 0) {
+          r.vx -= nx * vn * 1.38;
+          r.vz -= nz * vn * 1.38;
+        }
+        const mul = r.isPlayer ? 0.68 : 0.76;
         r.vx *= mul;
         r.vz *= mul;
-        r.speed *= mul;
+        r.speed = Math.hypot(r.vx, r.vz) * (r.speed < 0 ? -1 : 1);
         if (r.isPlayer && impactSpeed > 6 && r.collisionCooldown <= 0) {
           const intensity = Math.min(1, impactSpeed / spec.maxSpeed);
           events.rockHitIntensity = Math.max(events.rockHitIntensity, intensity);
@@ -839,6 +898,50 @@ export function stepRace(
           r.hitFlash = 0.85;
           r.damageLevel = Math.min(1, r.damageLevel + 0.1);
           r.collisionCooldown = 0.32;
+        }
+      }
+    }
+
+    // v3.6: Solid colliders for ALL trees, palms, cacti, far rocks, buildings, bricks, poles & roundabout islands!
+    for (let i = 0; i < track.solidColliders.length; i++) {
+      const col = track.solidColliders[i];
+      const dx = r.x - col.x;
+      const dz = r.z - col.z;
+      const minDist = BUGGY_RADIUS + col.radius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist) {
+        const dist = distSq > 0.0001 ? Math.sqrt(distSq) : 0.0001;
+        const nx = distSq > 0.0001 ? dx / dist : 1;
+        const nz = distSq > 0.0001 ? dz / dist : 0;
+        const overlap = minDist - dist;
+        r.x += nx * (overlap + 0.02);
+        r.z += nz * (overlap + 0.02);
+
+        const impactSpeed = Math.max(Math.abs(r.speed), Math.hypot(r.vx, r.vz));
+        const vn = r.vx * nx + r.vz * nz;
+        if (vn < 0) {
+          const restitution = col.kind === 'island' ? 1.32 : 1.42;
+          r.vx -= nx * vn * restitution;
+          r.vz -= nz * vn * restitution;
+        }
+        const retain = col.kind === 'island' ? 0.86 : 0.72;
+        r.vx *= retain;
+        r.vz *= retain;
+        r.speed = Math.hypot(r.vx, r.vz) * (r.speed < 0 ? -1 : 1);
+
+        if (r.isPlayer && impactSpeed > 5 && r.collisionCooldown <= 0) {
+          const intensity = Math.min(1, Math.max(0.32, impactSpeed / spec.maxSpeed));
+          events.rockHitIntensity = Math.max(events.rockHitIntensity, intensity);
+          events.destructionHits.push({
+            x: r.x - nx * BUGGY_RADIUS * 0.6,
+            z: r.z - nz * BUGGY_RADIUS * 0.6,
+            kind: 'rock',
+            intensity,
+          });
+          state.crashCount += 1;
+          r.hitFlash = 0.82;
+          r.damageLevel = Math.min(1, r.damageLevel + (col.kind === 'island' ? 0.06 : 0.09));
+          r.collisionCooldown = 0.28;
         }
       }
     }

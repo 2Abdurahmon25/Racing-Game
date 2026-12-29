@@ -31,7 +31,7 @@ export function PauseModal({
       <div className="glass-panel-strong animate-glass-in flex w-full max-w-xs flex-col items-center gap-4 rounded-2xl p-6 text-center">
         <div>
           <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
-            Salmon Drift v3.5 · Paused
+            Salmon Drift v3.6.3 · Paused
           </span>
           <h2 className="font-display mt-0.5 text-3xl font-bold tracking-tight text-white">
             Paused

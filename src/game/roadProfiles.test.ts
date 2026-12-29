@@ -3,11 +3,19 @@ import assert from 'node:assert/strict';
 import { MAP_CATALOG } from './maps';
 import { getRoadProfile, ROAD_PROFILES } from './roadProfiles';
 
-test('all 18 maps define valid calibrated RoadProfiles with dry matte asphalt and smoother wet states', () => {
-  assert.equal(Object.keys(ROAD_PROFILES).length, 18);
+test('all 24 maps define valid calibrated RoadProfiles with dry matte asphalt and smoother wet states', () => {
+  assert.equal(Object.keys(ROAD_PROFILES).length, 24);
   const guardrailStyles = new Set<string>();
   const centerLineStyles = new Set<string>();
   const edgeTreatments = new Set<string>();
+  const v36CurbMaps = new Set([
+    'lego-brick-town',
+    'toy-block-canyon',
+    'toon-sunshine-island',
+    'monza-carousel-f1',
+    'apex-ring-f1',
+    'marina-night-gp-f1',
+  ]);
 
   for (const cfg of MAP_CATALOG) {
     const prof = getRoadProfile(cfg.id);
@@ -15,7 +23,11 @@ test('all 18 maps define valid calibrated RoadProfiles with dry matte asphalt an
     assert.ok(prof.dryRoughness >= 0.64 && prof.dryRoughness <= 0.96, `${cfg.id} dry roughness out of range`);
     assert.ok(prof.wetRoughness < prof.dryRoughness, `${cfg.id} wet roughness must be lower than dry`);
     assert.ok(prof.shoulderWidth >= 4.0 && prof.shoulderWidth <= 8.0, `${cfg.id} shoulder width invalid`);
-    assert.equal(prof.continuousRacingCurbs, false, `${cfg.id} should not use continuous karting curbs`);
+    if (v36CurbMaps.has(cfg.id)) {
+      assert.equal(prof.continuousRacingCurbs, true, `${cfg.id} should use continuous curbs`);
+    } else {
+      assert.equal(prof.continuousRacingCurbs, false, `${cfg.id} should not use continuous karting curbs`);
+    }
     guardrailStyles.add(prof.guardrailStyle);
     centerLineStyles.add(prof.centerLineStyle);
     edgeTreatments.add(prof.edgeTreatment);

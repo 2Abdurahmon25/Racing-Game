@@ -322,8 +322,8 @@ export function stepModeRules(params: {
     }
   }
 
-  // Drift Challenge scoring & combo chains
-  if (ms.mode === 'drift-challenge') {
+  // Live drift scoring & combo chains across all modes
+  {
     const drifting =
       Math.abs(params.playerDriftRad) >= 0.11 &&
       params.playerSpeedMph >= 20 &&

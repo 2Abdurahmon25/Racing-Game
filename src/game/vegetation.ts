@@ -641,6 +641,21 @@ export function buildFoliageAndScrub(
     if (cfg.id === 'vermilion-gorge') {
       return idx % 2 === 0 ? 'deadwood' : propKind === 'palm' ? 'palm' : 'cactus';
     }
+    if (cfg.landmarkStyle === 'lego' || cfg.landmarkStyle === 'toy') {
+      return idx % 3 === 0 ? 'pine' : 'oak';
+    }
+    if (cfg.landmarkStyle === 'cartoon') {
+      return cfg.id === 'toon-sunshine-island'
+        ? idx % 2 === 0
+          ? 'palm'
+          : 'oak'
+        : idx % 3 === 0
+          ? 'pine'
+          : 'oak';
+    }
+    if (cfg.landmarkStyle === 'f1' || cfg.landmarkStyle === 'f1-tech' || cfg.landmarkStyle === 'f1-night') {
+      return idx % 3 === 0 ? 'cypress' : idx % 3 === 1 ? 'oak' : 'pine';
+    }
     if (isSnowyPine) return 'pine';
     return propKind === 'palm' ? 'palm' : 'cactus';
   };

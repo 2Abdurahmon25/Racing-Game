@@ -3,7 +3,7 @@ import { MapConfig } from './maps';
 import { applyFresnelAndSSS } from './shaders';
 import { applyCanyonStrataShader, nearestTrackDist } from './terrain';
 import { GameTextures } from './textures';
-import { TrackData, sampleTrackAt } from './track';
+import { TrackData, registerSolidCollider, sampleTrackAt } from './track';
 
 function createGantryBannerTexture(cfg: MapConfig): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -1083,7 +1083,365 @@ export function buildMapLandmarks(
       roof.rotation.y = Math.PI / 4;
       g.add(mill, cap, cottage, roof);
       worldGroup.add(g);
+      registerSolidCollider(track, x, z, 5.2, 'building');
     }
+  } else if (cfg.landmarkStyle === 'lego' || cfg.landmarkStyle === 'toy') {
+    // ---------------------------------------------------------------------
+    // v3.6 LEGO / TOY-BLOCK WORLD — Colorful studded plastic bricks, towers & arches
+    // ---------------------------------------------------------------------
+    const isTown = cfg.landmarkStyle === 'lego';
+    const legoPalette = isTown
+      ? [0xe62222, 0xfacc15, 0x2563eb, 0x16a34a, 0xf97316, 0xffffff]
+      : [0xfacc15, 0xef4444, 0x2563eb, 0x22c55e, 0xf97316, 0xa855f7];
+    const plasticMats = legoPalette.map(
+      (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.28, metalness: 0.04 }),
+    );
+    const studGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.42, 10);
+    const studTransforms: Array<{ x: number; y: number; z: number; matIdx: number }> = [];
+
+    const addBrickBlock = (
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      d: number,
+      matIdx: number,
+      colsX = 2,
+      colsZ = 2,
+      parent: THREE.Object3D = worldGroup,
+    ) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), plasticMats[matIdx % plasticMats.length]);
+      m.position.set(x, y, z);
+      m.castShadow = !isSoftwareGl;
+      m.receiveShadow = true;
+      parent.add(m);
+      for (let ix = 0; ix < colsX; ix++) {
+        for (let iz = 0; iz < colsZ; iz++) {
+          const sx = x + ((ix + 0.5) / colsX - 0.5) * w * 0.82;
+          const sz = z + ((iz + 0.5) / colsZ - 0.5) * d * 0.82;
+          studTransforms.push({ x: sx, y: y + h * 0.5 + 0.21, z: sz, matIdx: matIdx % plasticMats.length });
+        }
+      }
+    };
+
+    // Place bright brick buildings/mesas all around the track perimeter
+    for (let i = 0; i < track.samples.length; i += 14) {
+      const sm = track.samples[i];
+      for (const side of [-1, 1]) {
+        const dist = track.roadHalfWidth + 24 + ((i * 7 + (side > 0 ? 11 : 3)) % 22);
+        const bx = sm.x + sm.nx * side * dist;
+        const bz = sm.z + sm.nz * side * dist;
+        if (nearestTrackDist(track, bx, bz) < track.roadHalfWidth + 16) continue;
+        // Clear roundabout zones
+        if (track.roundabouts.some((rb) => Math.hypot(bx - rb.x, bz - rb.z) < rb.outerRadius + 10)) continue;
+
+        const stories = 1 + ((i + (side > 0 ? 1 : 2)) % (isTown ? 4 : 3));
+        let curY = 0;
+        const baseW = 7.5 + ((i * 3) % 5);
+        const baseD = 7.5 + ((i * 5) % 4);
+        for (let s = 0; s < stories; s++) {
+          const bh = 4.2 + (isTown ? 1.0 : 1.8);
+          const shrink = 1 - s * 0.1;
+          const colorIdx = (i + s * 2 + (side > 0 ? 1 : 0)) % legoPalette.length;
+          addBrickBlock(bx, curY + bh * 0.5, bz, baseW * shrink, bh, baseD * shrink, colorIdx, 2, 2);
+          curY += bh;
+        }
+        registerSolidCollider(track, bx, bz, Math.max(baseW, baseD) * 0.52, 'brick');
+      }
+    }
+
+    // Giant studded brick archways straddling straightaway sectors (pillars registered as solid!)
+    for (const rel of [0.16, 0.78]) {
+      const am = sampleTrackAt(track, rel * track.totalLength);
+      if (track.roundabouts.some((rb) => Math.hypot(am.x - rb.x, am.z - rb.z) < rb.outerRadius + 18)) continue;
+      const archG = new THREE.Group();
+      archG.position.set(am.x, 0, am.z);
+      archG.rotation.y = Math.atan2(-am.tx, -am.tz);
+      const span = track.roadHalfWidth + 3.2;
+      const pMat = plasticMats[rel < 0.5 ? 0 : 2];
+      const topMat = plasticMats[1];
+      for (const side of [-1, 1]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(3.2, 11.5, 3.2), pMat);
+        pillar.position.set(side * span, 5.75, 0);
+        pillar.castShadow = !isSoftwareGl;
+        archG.add(pillar);
+        registerSolidCollider(
+          track,
+          am.x + am.nx * side * span,
+          am.z + am.nz * side * span,
+          2.1,
+          'brick',
+        );
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(span * 2 + 4.2, 2.8, 3.6), topMat);
+      beam.position.y = 12.2;
+      archG.add(beam);
+      // Giant studs on top of the brick arch beam
+      for (let sx = -span; sx <= span; sx += 3.2) {
+        const st = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.9, 10), plasticMats[0]);
+        st.position.set(sx, 14.0, 0);
+        archG.add(st);
+      }
+      worldGroup.add(archG);
+    }
+
+    // Batch ALL tiny decorative studs into 1 InstancedMesh per color (zero extra draw-call bloat!)
+    const buckets: THREE.Matrix4[][] = legoPalette.map(() => []);
+    const sDummy = new THREE.Object3D();
+    for (const st of studTransforms) {
+      sDummy.position.set(st.x, st.y, st.z);
+      sDummy.rotation.set(0, 0, 0);
+      sDummy.scale.set(1, 1, 1);
+      sDummy.updateMatrix();
+      buckets[st.matIdx].push(sDummy.matrix.clone());
+    }
+    buckets.forEach((mats, idx) => {
+      if (mats.length === 0) return;
+      const inst = new THREE.InstancedMesh(studGeo, plasticMats[idx], mats.length);
+      inst.castShadow = false;
+      for (let i = 0; i < mats.length; i++) inst.setMatrixAt(i, mats[i]);
+      inst.computeBoundingSphere();
+      worldGroup.add(inst);
+    });
+  } else if (cfg.landmarkStyle === 'cartoon') {
+    // ---------------------------------------------------------------------
+    // v3.6 TOON ISLAND — Cheerful stylized cottages, giant striped beach umbrellas & lighthouse
+    // ---------------------------------------------------------------------
+    const colors = [0xff595e, 0xffca3a, 0x1982c4, 0x8ac926, 0xff924c];
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.6 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+    for (let i = 0; i < track.samples.length; i += 18) {
+      const sm = track.samples[i];
+      for (const side of [-1, 1]) {
+        const dist = track.roadHalfWidth + 19 + ((i * 5) % 16);
+        const ux = sm.x + sm.nx * side * dist;
+        const uz = sm.z + sm.nz * side * dist;
+        if (nearestTrackDist(track, ux, uz) < track.roadHalfWidth + 14) continue;
+        if (track.roundabouts.some((rb) => Math.hypot(ux - rb.x, uz - rb.z) < rb.outerRadius + 8)) continue;
+
+        if (i % 36 === 0) {
+          // Cute cartoon coastal cottage
+          const houseG = new THREE.Group();
+          houseG.position.set(ux, 0, uz);
+          houseG.rotation.y = (i * 0.7) % (Math.PI * 2);
+          const body = new THREE.Mesh(
+            new THREE.BoxGeometry(7.2, 5.2, 6.2),
+            new THREE.MeshStandardMaterial({ color: 0xfff8e7, roughness: 0.62 }),
+          );
+          body.position.y = 2.6;
+          const roof = new THREE.Mesh(
+            new THREE.ConeGeometry(5.8, 3.8, 4),
+            new THREE.MeshStandardMaterial({ color: colors[(i + side + 10) % colors.length], roughness: 0.45 }),
+          );
+          roof.position.y = 7.0;
+          roof.rotation.y = Math.PI / 4;
+          houseG.add(body, roof);
+          worldGroup.add(houseG);
+          registerSolidCollider(track, ux, uz, 4.2, 'building');
+        } else {
+          // Giant colorful cartoon beach umbrella
+          const umbG = new THREE.Group();
+          umbG.position.set(ux, 0, uz);
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 7.2, 8), poleMat);
+          pole.position.y = 3.6;
+          const canopy = new THREE.Mesh(
+            new THREE.ConeGeometry(5.0, 2.2, 8),
+            new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.38 }),
+          );
+          canopy.position.y = 6.9;
+          const finial = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), whiteMat);
+          finial.position.y = 8.1;
+          umbG.add(pole, canopy, finial);
+          worldGroup.add(umbG);
+          registerSolidCollider(track, ux, uz, 1.0, 'pole');
+        }
+      }
+    }
+  } else if (
+    cfg.landmarkStyle === 'f1' ||
+    cfg.landmarkStyle === 'f1-tech' ||
+    cfg.landmarkStyle === 'f1-night'
+  ) {
+    // ---------------------------------------------------------------------
+    // v3.6 F1 GRAND PRIX CIRCUITS — Grandstands, floodlights, paddock & DRS arches
+    // ---------------------------------------------------------------------
+    const isNight = cfg.landmarkStyle === 'f1-night';
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.8 });
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: isNight ? 0x0f172a : cfg.landmarkStyle === 'f1' ? 0xdc2626 : 0x1e293b,
+      roughness: 0.42,
+      metalness: 0.35,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.32 });
+    const seatRedMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.65 });
+    const seatBlueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.65 });
+    const floodMat = new THREE.MeshStandardMaterial({
+      color: 0xf0f9ff,
+      emissive: isNight ? 0x38bdf8 : 0xfff8dc,
+      emissiveIntensity: isNight ? 3.2 : 0.7,
+      roughness: 0.15,
+    });
+    beaconMats.push(floodMat);
+
+    // Towering spectator grandstands facing the main straight & key sweeping sectors
+    const standSpots = [
+      { sRel: 0.01, side: 1, len: 46 },
+      { sRel: 0.01, side: -1, len: 42 },
+      { sRel: 0.45, side: 1, len: 38 },
+      { sRel: 0.82, side: -1, len: 38 },
+    ];
+    for (const sp of standSpots) {
+      const sm = sampleTrackAt(track, sp.sRel * track.totalLength);
+      const dist = track.roadHalfWidth + 16.5;
+      const gx = sm.x + sm.nx * sp.side * dist;
+      const gz = sm.z + sm.nz * sp.side * dist;
+      if (track.roundabouts.some((rb) => Math.hypot(gx - rb.x, gz - rb.z) < rb.outerRadius + 12)) continue;
+      const g = new THREE.Group();
+      g.position.set(gx, 0, gz);
+      g.rotation.y = Math.atan2(-sm.tx, -sm.tz) + (sp.side > 0 ? 0 : Math.PI);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.2, sp.len), concreteMat);
+      base.position.y = 1.1;
+      const tier1 = new THREE.Mesh(new THREE.BoxGeometry(8.5, 3.0, sp.len - 2), seatRedMat);
+      tier1.position.set(1.0, 3.5, 0);
+      const tier2 = new THREE.Mesh(new THREE.BoxGeometry(6.5, 3.2, sp.len - 2), seatBlueMat);
+      tier2.position.set(2.4, 6.2, 0);
+      const tier3 = new THREE.Mesh(new THREE.BoxGeometry(4.6, 3.4, sp.len - 2), seatRedMat);
+      tier3.position.set(3.6, 8.9, 0);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.75, sp.len + 1.5), canopyMat);
+      roof.position.set(0.2, 12.6, 0);
+      roof.castShadow = !isSoftwareGl;
+      g.add(base, tier1, tier2, tier3, roof);
+      worldGroup.add(g);
+      registerSolidCollider(track, gx, gz, 8.2, 'building');
+    }
+
+    // Stadium floodlight towers framing F1 night/day circuits & around every 360° carousel
+    const poleGeo = new THREE.CylinderGeometry(0.32, 0.52, 18.5, 8);
+    const headGeo = new THREE.BoxGeometry(4.2, 1.4, 0.6);
+    const poleMats: THREE.Matrix4[] = [];
+    const headMats: THREE.Matrix4[] = [];
+    const fDummy = new THREE.Object3D();
+    for (const rb of track.roundabouts) {
+      for (let k = 0; k < 6; k++) {
+        const ang = (k / 6) * Math.PI * 2;
+        const px = rb.x + Math.cos(ang) * (rb.outerRadius + 4.2);
+        const pz = rb.z + Math.sin(ang) * (rb.outerRadius + 4.2);
+        // Don't drop a pole right in the middle of the entry/exit road!
+        if (nearestTrackDist(track, px, pz) < track.roadHalfWidth + 1.8) continue;
+        fDummy.position.set(px, 9.25, pz);
+        fDummy.rotation.set(0, -ang + Math.PI / 2, 0);
+        fDummy.scale.set(1, 1, 1);
+        fDummy.updateMatrix();
+        poleMats.push(fDummy.matrix.clone());
+        fDummy.position.set(px, 18.8, pz);
+        fDummy.updateMatrix();
+        headMats.push(fDummy.matrix.clone());
+        registerSolidCollider(track, px, pz, 0.9, 'pole');
+      }
+    }
+    if (poleMats.length > 0) {
+      const pInst = new THREE.InstancedMesh(poleGeo, steelMat, poleMats.length);
+      const hInst = new THREE.InstancedMesh(headGeo, floodMat, headMats.length);
+      for (let i = 0; i < poleMats.length; i++) {
+        pInst.setMatrixAt(i, poleMats[i]);
+        hInst.setMatrixAt(i, headMats[i]);
+      }
+      pInst.computeBoundingSphere();
+      hInst.computeBoundingSphere();
+      worldGroup.add(pInst, hInst);
+    }
+
+    // Illuminated Marina skyline towers for Marina Night F1
+    if (isNight) {
+      const towerMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.72 });
+      const glowCyan = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 2.2,
+      });
+      beaconMats.push(glowCyan);
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2;
+        const dist = 210 + (i % 3) * 45;
+        const tx = cfg.center.x + Math.cos(ang) * dist;
+        const tz = cfg.center.z + Math.sin(ang) * dist;
+        if (nearestTrackDist(track, tx, tz) < track.roadHalfWidth + 24) continue;
+        const th = 38 + (i % 4) * 20;
+        const tw = 16 + (i % 3) * 7;
+        const b = new THREE.Mesh(new THREE.BoxGeometry(tw, th, tw), towerMat);
+        b.position.set(tx, th * 0.5, tz);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.3, 1.4, tw + 0.3), glowCyan);
+        strip.position.set(tx, th * 0.82, tz);
+        worldGroup.add(b, strip);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // v3.6: HERO CENTRAL MONUMENT inside EVERY map's 360° roundabout island!
+  // -------------------------------------------------------------------------
+  for (const rb of track.roundabouts) {
+    const mg = new THREE.Group();
+    mg.position.set(rb.x, 0.44, rb.z);
+    if (rb.style === 'lego') {
+      // Colorful interlocking studded LEGO castle tower monument
+      const redM = new THREE.MeshStandardMaterial({ color: 0xe62222, roughness: 0.28 });
+      const yelM = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.28 });
+      const bluM = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.28 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(rb.islandRadius * 0.9, 3.2, rb.islandRadius * 0.9), bluM);
+      base.position.y = 1.6;
+      const mid = new THREE.Mesh(new THREE.BoxGeometry(rb.islandRadius * 0.62, 4.4, rb.islandRadius * 0.62), yelM);
+      mid.position.y = 5.4;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(rb.islandRadius * 0.38, 3.6, rb.islandRadius * 0.38), redM);
+      top.position.y = 9.4;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(rb.islandRadius * 0.34, 4.2, 4), redM);
+      spire.position.y = 13.2;
+      spire.rotation.y = Math.PI / 4;
+      mg.add(base, mid, top, spire);
+    } else if (rb.style === 'cartoon') {
+      // Bold striped cartoon lighthouse monument
+      const rMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.38 });
+      const wMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.38 });
+      const gMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 0.9 });
+      beaconMats.push(gMat);
+      for (let tier = 0; tier < 4; tier++) {
+        const cyl = new THREE.Mesh(
+          new THREE.CylinderGeometry(2.6 - tier * 0.32, 3.0 - tier * 0.32, 2.8, 12),
+          tier % 2 === 0 ? rMat : wMat,
+        );
+        cyl.position.y = 1.4 + tier * 2.8;
+        mg.add(cyl);
+      }
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(1.65, 12, 10), gMat);
+      lamp.position.y = 12.6;
+      mg.add(lamp);
+    } else if (rb.style === 'f1') {
+      // Sleek Grand Prix sculpted chrome halo torus + red FIA apex plinth
+      const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.88, roughness: 0.16 });
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.25 });
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(rb.islandRadius * 0.56, rb.islandRadius * 0.68, 1.8, 24), redMat);
+      plinth.position.y = 0.9;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(rb.islandRadius * 0.42, 0.72, 12, 28), chromeMat);
+      ring.position.y = 6.2;
+      ring.rotation.x = Math.PI * 0.18;
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(2.1, 0), redMat);
+      core.position.y = 6.2;
+      mg.add(plinth, ring, core);
+    } else {
+      // Classic sculpted stone plaza fountain / obelisk monument
+      const stoneM = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.82 });
+      const accentM = new THREE.MeshStandardMaterial({ color: cfg.waterShallowColor, roughness: 0.22, metalness: 0.35 });
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(rb.islandRadius * 0.52, rb.islandRadius * 0.58, 1.2, 16), stoneM);
+      basin.position.y = 0.6;
+      const pool = new THREE.Mesh(new THREE.CylinderGeometry(rb.islandRadius * 0.42, rb.islandRadius * 0.42, 1.32, 16), accentM);
+      pool.position.y = 0.64;
+      const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 1.35, 8.2, 4), stoneM);
+      obelisk.position.y = 5.0;
+      obelisk.rotation.y = Math.PI / 4;
+      mg.add(basin, pool, obelisk);
+    }
+    worldGroup.add(mg);
   }
 
   return beaconMats;
