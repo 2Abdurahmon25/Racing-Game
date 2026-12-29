@@ -1130,3 +1130,39 @@ export function createGameTextures(anisotropy: number): GameTextures {
     },
   };
 }
+
+/**
+ * Optionally hydrates an external Material Maker PBR texture set from public/textures/.
+ * Automatically falls back to the provided procedural textures if any file is absent.
+ */
+export function loadOptionalPbrSet(
+  basePath: string,
+  fallback: {
+    map: THREE.Texture;
+    normalMap: THREE.Texture;
+    roughnessMap: THREE.Texture;
+  },
+  onHydrated?: (loaded: Partial<typeof fallback>) => void,
+): void {
+  if (typeof window === 'undefined') return;
+  const loader = new THREE.TextureLoader();
+  const tryLoad = (suffix: string, target: keyof typeof fallback) => {
+    loader.load(
+      `${basePath}_${suffix}.webp`,
+      (tex) => {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        if (target === 'map') tex.colorSpace = THREE.SRGBColorSpace;
+        onHydrated?.({ [target]: tex });
+      },
+      undefined,
+      () => {
+        // File absent — keep procedural fallback silently
+      },
+    );
+  };
+  tryLoad('albedo', 'map');
+  tryLoad('normal', 'normalMap');
+  tryLoad('roughness', 'roughnessMap');
+}
+

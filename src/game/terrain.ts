@@ -1,9 +1,26 @@
 import * as THREE from 'three';
+import FastNoiseLite from 'fastnoise-lite';
 import { MapConfig } from './maps';
 import { GameTextures } from './textures';
 import { RockObstacle, TrackData } from './track';
 import { optimizeGeometry } from './engine/geometryOpt';
 import { buildChunkedInstancedMeshes, ChunkLodManager } from './engine/chunkCuller';
+import { attachStaticBvh } from './engine/bvhHelper';
+import { mulberry32 } from './engine/rng';
+
+/**
+ * Deterministic FastNoiseLite sampler seeded via Salmon Drift's mulberry32 PRNG
+ * for terrain strata variation, erosion gullies, and biome blending.
+ */
+export function createFastNoiseSampler(seed: number, frequency = 0.015): (x: number, y: number) => number {
+  const rng = mulberry32(seed);
+  const fnl = new FastNoiseLite(Math.floor(rng() * 1_000_000));
+  fnl.SetNoiseType(FastNoiseLite.NoiseType.OpenSimplex2);
+  fnl.SetFractalType(FastNoiseLite.FractalType.FBm);
+  fnl.SetFractalOctaves(4);
+  fnl.SetFrequency(frequency);
+  return (x: number, y: number) => fnl.GetNoise(x, y);
+}
 
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
@@ -515,6 +532,7 @@ export function buildCanyonTerrain(
     biomeMode,
   });
 
+  attachStaticBvh(geo);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.castShadow = false;

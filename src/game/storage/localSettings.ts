@@ -1,4 +1,4 @@
-import { ChaseCameraPreset, DifficultyLevel, KeyBindings, LocalPreferences } from '../types';
+import { ChaseCameraPreset, DifficultyLevel, GraphicsQuality, KeyBindings, LocalPreferences } from '../types';
 
 const PREFS_KEY = 'salmon_drift_prefs_v2';
 
@@ -37,6 +37,7 @@ export const DEFAULT_LOCAL_PREFERENCES: LocalPreferences = {
     cameraShake: 1.0,
     cameraSmoothness: 1.0,
     showTelemetryBar: true,
+    graphicsQuality: 'auto',
   },
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
@@ -111,6 +112,11 @@ export function loadLocalPreferences(): LocalPreferences {
         cameraShake: clampRange(parsed.ui?.cameraShake, 0, 1.5, def.ui.cameraShake),
         cameraSmoothness: clampRange(parsed.ui?.cameraSmoothness, 0.5, 1.6, def.ui.cameraSmoothness),
         showTelemetryBar: Boolean(parsed.ui?.showTelemetryBar ?? def.ui.showTelemetryBar),
+        graphicsQuality: (['low', 'medium', 'high', 'auto'] as GraphicsQuality[]).includes(
+          parsed.ui?.graphicsQuality as GraphicsQuality,
+        )
+          ? (parsed.ui?.graphicsQuality as GraphicsQuality)
+          : 'auto',
       },
       keyBindings: {
         accelerate: safeKey(parsed.keyBindings?.accelerate, def.keyBindings.accelerate),

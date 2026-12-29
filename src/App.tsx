@@ -89,13 +89,15 @@ export default function App() {
   const engineRef = useRef<DesertRaceEngine | null>(null);
 
   const posValRef = useRef<HTMLSpanElement | null>(null);
+  const posTotalRef = useRef<HTMLSpanElement | null>(null);
   const lapValRef = useRef<HTMLSpanElement | null>(null);
   const centerLapValRef = useRef<HTMLSpanElement | null>(null);
   const modeLabelRef = useRef<HTMLSpanElement | null>(null);
   const modePrimaryRef = useRef<HTMLSpanElement | null>(null);
+  const modeDeltaRef = useRef<HTMLSpanElement | null>(null);
   const modeSecondaryRef = useRef<HTMLSpanElement | null>(null);
-  const statusPillRef = useRef<HTMLDivElement | null>(null);
-  const leaderboardRowRef = useRef<HTMLDivElement | null>(null);
+  const statusPillRef = useRef<HTMLSpanElement | null>(null);
+  const leaderboardListRef = useRef<HTMLDivElement | null>(null);
   const driftScoreValRef = useRef<HTMLSpanElement | null>(null);
   const driftMultValRef = useRef<HTMLSpanElement | null>(null);
   const driftFillRef = useRef<HTMLDivElement | null>(null);
@@ -107,8 +109,10 @@ export default function App() {
   const speedoClusterRef = useRef<HTMLDivElement | null>(null);
   const overdriveLabelRef = useRef<HTMLDivElement | null>(null);
   const boostFillRef = useRef<HTMLDivElement | null>(null);
+  const boostPctRef = useRef<HTMLSpanElement | null>(null);
   const boostSegmentRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const progressFillRef = useRef<HTMLDivElement | null>(null);
+  const progressArrowRef = useRef<HTMLDivElement | null>(null);
   const waterBadgeRef = useRef<HTMLDivElement | null>(null);
   const driftBadgeRef = useRef<HTMLDivElement | null>(null);
   const driftDegRef = useRef<HTMLSpanElement | null>(null);
@@ -121,21 +125,25 @@ export default function App() {
   const minimapRef = useRef<MinimapHandle | null>(null);
   const perfTextRef = useRef<HTMLDivElement | null>(null);
   const shiftLedRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const rpmLedRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const telemetryAvgRef = useRef<HTMLSpanElement | null>(null);
   const telemetryDriftRef = useRef<HTMLSpanElement | null>(null);
   const telemetryBoostRef = useRef<HTMLSpanElement | null>(null);
   const cameraLabelRef = useRef<HTMLSpanElement | null>(null);
   const hudCacheRef = useRef<{
     pos: string;
+    posTotal: string;
     lap: string;
     centerLap: string;
     modeLabel: string;
+    modeDelta: string;
     statusPill: string;
     leaderboardKey: string;
     driftScore: string;
     driftMult: string;
     mph: string;
     gear: string;
+    boostPct: string;
     cam: string;
     avg: string;
     driftPeak: string;
@@ -143,15 +151,18 @@ export default function App() {
     boostColor: string;
   }>({
     pos: '',
+    posTotal: '',
     lap: '',
     centerLap: '',
     modeLabel: '',
+    modeDelta: '',
     statusPill: '',
     leaderboardKey: '',
     driftScore: '',
     driftMult: '',
     mph: '',
     gear: '',
+    boostPct: '',
     cam: '',
     avg: '',
     driftPeak: '',
@@ -226,6 +237,7 @@ export default function App() {
       smoothness: prefs.ui.cameraSmoothness,
     });
     engineRef.current?.setKeyBindings(prefs.keyBindings);
+    engineRef.current?.setGraphicsQuality(prefs.ui.graphicsQuality ?? 'auto');
     engineRef.current?.setLaunchOptions({ difficulty: prefs.difficulty });
     setSelectedDifficulty(prefs.difficulty);
     setMuted(prefs.audio.muted);
@@ -370,24 +382,43 @@ export default function App() {
         onHudTick: (snap: HudLiveSnapshot) => {
           const ms = snap.modeStatus;
           const cache = hudCacheRef.current;
+          const formatMillis = (sec: number): string => {
+            const clamped = Math.max(0, sec);
+            const mins = Math.floor(clamped / 60);
+            const rem = clamped - mins * 60;
+            const whole = Math.floor(rem);
+            const millis = Math.floor((rem - whole) * 1000);
+            return `${mins}:${String(whole).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+          };
+
           const posStr =
             ms.mode === 'time-trial'
               ? ms.bestLapTime !== null
                 ? formatPrecisionTime(ms.bestLapTime)
-                : '--:--.--'
+                : '--:--'
               : ms.mode === 'drift-challenge'
               ? ms.driftScore.toLocaleString()
-              : `${snap.position}/${snap.totalRacers}`;
+              : String(snap.position);
           if (posValRef.current && cache.pos !== posStr) {
             cache.pos = posStr;
             posValRef.current.textContent = posStr;
+          }
+          const posTotalStr =
+            ms.mode === 'time-trial'
+              ? 'BEST'
+              : ms.mode === 'drift-challenge'
+              ? 'PTS'
+              : `/ ${snap.totalRacers}`;
+          if (posTotalRef.current && cache.posTotal !== posTotalStr) {
+            cache.posTotal = posTotalStr;
+            posTotalRef.current.textContent = posTotalStr;
           }
           const lapStr =
             ms.mode === 'elimination'
               ? `LEFT ${ms.activeRacersCount}`
               : ms.mode === 'championship' && champRef.current?.active
-              ? `R${champRef.current.roundIndex + 1}/4 · L${ms.lap}/${ms.totalLaps}`
-              : `LAP ${ms.lap}/${ms.totalLaps}`;
+              ? `R${champRef.current.roundIndex + 1} · ${ms.lap}/${ms.totalLaps}`
+              : `${ms.lap}/${ms.totalLaps}`;
           if (lapValRef.current && cache.lap !== lapStr) {
             cache.lap = lapStr;
             lapValRef.current.textContent = lapStr;
@@ -411,58 +442,94 @@ export default function App() {
           }
           if (statusPillRef.current) {
             const pillStr = snap.inWater
-              ? 'HYDROPLANE SURGE'
+              ? 'HYDROPLANE'
               : ms.shortcutActive
               ? 'SHORTCUT LINE'
-              : snap.elapsed < 6
-              ? `RACE START · LAP ${ms.lap}`
+              : snap.countdownRemaining > 0
+              ? 'GRID HOLD'
+              : snap.elapsed < 4
+              ? 'RACE START'
               : ms.lap === ms.totalLaps && ms.totalLaps > 1
-              ? `FINAL LAP · ${ms.lap}/${ms.totalLaps}`
+              ? 'FINAL LAP'
               : ms.mode === 'drift-challenge'
-              ? `DRIFT TARGET · ${ms.driftTarget.toLocaleString()} PTS`
-              : `IN PROGRESS · LAP ${ms.lap}`;
+              ? `TARGET ${ms.driftTarget.toLocaleString()}`
+              : 'IN PROGRESS';
             if (cache.statusPill !== pillStr) {
               cache.statusPill = pillStr;
               statusPillRef.current.textContent = pillStr;
             }
           }
-          if (leaderboardRowRef.current && snap.leaderboard.length > 0) {
-            const ord = (n: number) =>
-              n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`;
-            const alive = snap.leaderboard.filter((e) => !e.eliminated);
-            const playerEntry = alive.find((e) => e.isPlayer) ?? snap.leaderboard[snap.leaderboard.length - 1];
-            const top1 = alive[0];
-            const top2 = alive[1];
-            const showItems = [top1, top2].filter(Boolean);
-            if (playerEntry && !showItems.some((e) => e.id === playerEntry.id)) {
-              showItems.push(playerEntry);
-            }
-            const lbKey = showItems.map((e) => `${e.position}:${e.tag}`).join('|');
+          if (leaderboardListRef.current && snap.leaderboard.length > 0) {
+            const playerElapsedStr = formatTime(snap.elapsed);
+            const rows = snap.leaderboard.slice(0, 6);
+            const lbKey = rows
+              .map((e) => {
+                const gapTxt = e.eliminated
+                  ? 'OUT'
+                  : e.isPlayer
+                  ? playerElapsedStr
+                  : `${e.gapSec >= 0 ? '+' : ''}${e.gapSec.toFixed(1)}s`;
+                return `${e.position}:${e.id}:${gapTxt}`;
+              })
+              .join('|');
             if (cache.leaderboardKey !== lbKey) {
               cache.leaderboardKey = lbKey;
               const frag = document.createDocumentFragment();
-              showItems.forEach((item, idx) => {
-                if (idx === 1) {
-                  const sep = document.createElement('span');
-                  sep.className = 'text-white/25';
-                  sep.textContent = '|';
-                  frag.appendChild(sep);
-                } else if (idx === 2) {
-                  const ell = document.createElement('span');
-                  ell.className = 'text-white/40';
-                  ell.textContent = '…';
-                  frag.appendChild(ell);
+              rows.forEach((item) => {
+                const row = document.createElement('div');
+                row.className = item.isPlayer
+                  ? 'relative flex items-center justify-between gap-2 border-y border-orange-400/35 bg-orange-500/22 px-2.5 py-[5px] font-display text-[11px] font-bold text-white'
+                  : `flex items-center justify-between gap-2 px-2.5 py-[4px] font-display text-[11px] font-semibold ${
+                      item.eliminated ? 'text-slate-500 line-through opacity-60' : 'text-slate-200'
+                    }`;
+
+                const left = document.createElement('div');
+                left.className = 'flex min-w-0 items-center gap-1.5';
+
+                if (item.isPlayer) {
+                  const tri = document.createElement('span');
+                  tri.className = 'text-[9px] leading-none text-orange-400';
+                  tri.textContent = '▸';
+                  left.appendChild(tri);
                 }
+
                 const posSpan = document.createElement('span');
-                posSpan.className = 'text-slate-300';
-                posSpan.textContent = ord(item.position);
-                frag.appendChild(posSpan);
-                const tagSpan = document.createElement('span');
-                tagSpan.className = item.isPlayer ? 'font-bold text-amber-400' : 'font-bold text-white';
-                tagSpan.textContent = item.tag;
-                frag.appendChild(tagSpan);
+                posSpan.className = item.isPlayer ? 'w-3 text-white' : 'w-3 text-slate-300';
+                posSpan.textContent = String(item.position);
+                left.appendChild(posSpan);
+
+                const dot = document.createElement('span');
+                dot.className = 'text-white/30';
+                dot.textContent = '·';
+                left.appendChild(dot);
+
+                const numSpan = document.createElement('span');
+                numSpan.className = item.isPlayer ? 'text-orange-300' : 'text-slate-400';
+                numSpan.textContent = item.number;
+                left.appendChild(numSpan);
+
+                const nameSpan = document.createElement('span');
+                nameSpan.className = item.isPlayer
+                  ? 'truncate font-extrabold tracking-wide text-orange-300'
+                  : 'truncate tracking-wide text-slate-100';
+                nameSpan.textContent = item.driverName;
+                left.appendChild(nameSpan);
+
+                const right = document.createElement('span');
+                right.className = item.isPlayer
+                  ? 'shrink-0 tabular-nums text-white'
+                  : 'shrink-0 tabular-nums text-slate-300';
+                right.textContent = item.eliminated
+                  ? 'OUT'
+                  : item.isPlayer
+                  ? playerElapsedStr
+                  : `${item.gapSec >= 0 ? '+' : ''}${item.gapSec.toFixed(1)}s`;
+
+                row.appendChild(left);
+                row.appendChild(right);
+                frag.appendChild(row);
               });
-              leaderboardRowRef.current.replaceChildren(frag);
+              leaderboardListRef.current.replaceChildren(frag);
             }
           }
           if (driftScoreValRef.current) {
@@ -487,29 +554,58 @@ export default function App() {
 
           if (modePrimaryRef.current && modeSecondaryRef.current) {
             if (ms.mode === 'checkpoint-challenge') {
-              modePrimaryRef.current.textContent = `${ms.checkpointTimer.toFixed(1)}s`;
+              modePrimaryRef.current.textContent = `${ms.checkpointTimer.toFixed(2)}s`;
               modeSecondaryRef.current.textContent =
                 ms.checkpointTimer < 6 ? 'LOW TIME!' : `GATE ${ms.checkpointIndex + 1}/${ms.checkpointsTotal}`;
             } else if (ms.mode === 'elimination') {
-              modePrimaryRef.current.textContent = `${Math.max(0, ms.eliminationTimer).toFixed(1)}s`;
+              modePrimaryRef.current.textContent = `${Math.max(0, ms.eliminationTimer).toFixed(2)}s`;
               modeSecondaryRef.current.textContent = `${ms.activeRacersCount} DRIVERS`;
             } else if (ms.mode === 'drift-challenge') {
-              modePrimaryRef.current.textContent = formatTime(snap.elapsed);
+              modePrimaryRef.current.textContent = formatMillis(snap.elapsed);
               modeSecondaryRef.current.textContent =
                 ms.activeDriftPoints > 0
                   ? `+${ms.activeDriftPoints} x${ms.driftMultiplier.toFixed(1)}`
                   : '';
             } else if (ms.mode === 'time-trial') {
-              modePrimaryRef.current.textContent = formatPrecisionTime(ms.lapTime);
+              modePrimaryRef.current.textContent = formatMillis(ms.lapTime);
               modeSecondaryRef.current.textContent = ms.bestLapTime !== null ? 'GHOST ACTIVE' : '';
             } else if (ms.mode === 'sprint-race') {
-              modePrimaryRef.current.textContent = formatTime(snap.elapsed);
+              modePrimaryRef.current.textContent = formatMillis(snap.elapsed);
               modeSecondaryRef.current.textContent = `PAR ${formatTime(ms.sprintTargetSeconds ?? 58)}`;
             } else {
-              modePrimaryRef.current.textContent = formatTime(snap.elapsed);
+              modePrimaryRef.current.textContent = formatMillis(snap.elapsed);
               modeSecondaryRef.current.textContent = '';
             }
           }
+
+          if (modeDeltaRef.current) {
+            let deltaVal: number | null = null;
+            if (ms.mode === 'time-trial' && ms.bestLapTime !== null && snap.progress > 0.05) {
+              deltaVal = ms.lapTime - ms.bestLapTime * snap.progress;
+            } else if (ms.mode === 'sprint-race' && ms.sprintTargetSeconds && snap.progress > 0.05) {
+              deltaVal = snap.elapsed - ms.sprintTargetSeconds * snap.progress;
+            } else if (snap.leaderboard.length > 0 && snap.elapsed > 1.5) {
+              const pEntry = snap.leaderboard.find((e) => e.isPlayer);
+              const leader = snap.leaderboard[0];
+              if (pEntry && leader) {
+                deltaVal = pEntry.isPlayer
+                  ? -(snap.leaderboard[1]?.gapSec ?? 0)
+                  : pEntry.gapSec;
+              }
+            }
+            if (deltaVal !== null && Number.isFinite(deltaVal)) {
+              const deltaStr = `${deltaVal >= 0 ? '+' : ''}${deltaVal.toFixed(2)}s`;
+              if (cache.modeDelta !== deltaStr) {
+                cache.modeDelta = deltaStr;
+                modeDeltaRef.current.textContent = deltaStr;
+                modeDeltaRef.current.style.color = deltaVal <= 0 ? '#4ade80' : '#fb923c';
+              }
+              modeDeltaRef.current.style.opacity = '1';
+            } else {
+              modeDeltaRef.current.style.opacity = '0';
+            }
+          }
+
           const isKmh = prefsRef.current.ui.unitSystem === 'kmh';
           const displaySpeed = isKmh ? Math.round(snap.mph * 1.60934) : snap.mph;
           const mphStr = String(displaySpeed);
@@ -557,8 +653,8 @@ export default function App() {
 
           const speedRatio = Math.min(1.04, snap.mph / 185);
           const reactiveMix = Math.max(speedRatio * 0.72, snap.rpmNorm);
-          const jitterAmp = (snap.isBoosting ? 3.8 : 0.6) + snap.hitShake * 8.5 + (snap.rpmNorm > 0.92 ? 2.6 : 0);
-          const jitter = (Math.random() - 0.5) * jitterAmp;
+          const jitterAmp = (snap.isBoosting ? 2.4 : 0.4) + snap.hitShake * 6.5 + (snap.rpmNorm > 0.92 ? 1.8 : 0);
+          const jitter = Math.sin(snap.elapsed * 58) * jitterAmp * 0.5;
           const needleDeg = -126 + Math.min(1.02, reactiveMix) * 252 + jitter;
 
           if (needleRef.current) {
@@ -570,9 +666,10 @@ export default function App() {
             tachArcRef.current.style.strokeDashoffset = String(totalLen * (1 - fillRatio));
           }
           if (speedoClusterRef.current) {
-            const sx = (Math.random() - 0.5) * (snap.hitShake * 5 + (snap.isBoosting ? 1.5 : 0));
-            const sy = (Math.random() - 0.5) * (snap.hitShake * 5 + (snap.isBoosting ? 1.5 : 0));
-            const sc = snap.isBoosting ? 1.025 : 1 + snap.rpmNorm * 0.01;
+            const shakeAmp = snap.hitShake * 3.5 + (snap.isBoosting ? 0.9 : 0);
+            const sx = Math.sin(snap.elapsed * 73) * shakeAmp;
+            const sy = Math.cos(snap.elapsed * 61) * shakeAmp;
+            const sc = snap.isBoosting ? 1.018 : 1 + snap.rpmNorm * 0.006;
             speedoClusterRef.current.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
           }
           if (overdriveLabelRef.current) {
@@ -584,42 +681,33 @@ export default function App() {
             const lit = snap.rpmNorm >= 0.35 + i * 0.088 || snap.isBoosting;
             led.style.opacity = lit ? '1' : '0.2';
           }
-
-          // 8-segment cyan -> amber Nitro [N2O] bar
-          const segPalette = [
-            '#22d3ee',
-            '#22d3ee',
-            '#38bdf8',
-            '#38bdf8',
-            '#60a5fa',
-            '#f59e0b',
-            '#fb923c',
-            '#f97316',
-          ];
-          const fuelNorm = Math.max(0, Math.min(1, snap.boostFuel / 100));
-          const litCount = Math.ceil(fuelNorm * 8);
-          for (let i = 0; i < 8; i++) {
-            const seg = boostSegmentRefs.current[i];
+          // 32-segment curved rising LED RPM bar
+          const rpmFill = Math.max(0, Math.min(1, snap.rpmNorm));
+          for (let i = 0; i < 32; i++) {
+            const seg = rpmLedRefs.current[i];
             if (!seg) continue;
-            const isLit = i < litCount && fuelNorm > 0.01;
-            if (isLit) {
-              const col = snap.boostLocked ? '#be123c' : segPalette[i];
-              seg.style.backgroundColor = col;
-              seg.style.boxShadow = snap.isBoosting
-                ? `0 0 10px ${col}`
-                : `0 0 6px ${col}66`;
-              seg.style.opacity = snap.isBoosting ? '1' : '0.95';
-            } else {
-              seg.style.backgroundColor = 'rgba(255, 255, 255, 0.12)';
-              seg.style.boxShadow = 'none';
-              seg.style.opacity = '0.55';
-            }
+            const thresh = i / 31;
+            const lit = rpmFill > 0.02 && (thresh <= rpmFill || (snap.isBoosting && thresh <= 0.96));
+            seg.style.opacity = lit ? '1' : '0.18';
+          }
+
+          const fuelNorm = Math.max(0, Math.min(1, snap.boostFuel / 100));
+          const pctStr = `${Math.round(snap.boostFuel)}%`;
+          if (boostPctRef.current && cache.boostPct !== pctStr) {
+            cache.boostPct = pctStr;
+            boostPctRef.current.textContent = pctStr;
+            boostPctRef.current.style.color = snap.boostLocked ? '#fb7185' : '#67e8f9';
           }
           if (boostFillRef.current) {
             boostFillRef.current.style.transform = `scaleX(${fuelNorm})`;
+            boostFillRef.current.style.filter = snap.boostLocked ? 'grayscale(0.5) brightness(0.75)' : '';
           }
+          const progNorm = Math.max(0, Math.min(1, snap.progress));
           if (progressFillRef.current) {
-            progressFillRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, snap.progress))})`;
+            progressFillRef.current.style.transform = `scaleX(${progNorm})`;
+          }
+          if (progressArrowRef.current) {
+            progressArrowRef.current.style.left = `${(progNorm * 100).toFixed(2)}%`;
           }
           if (waterBadgeRef.current) {
             waterBadgeRef.current.style.opacity = snap.inWater ? '1' : '0';
@@ -664,9 +752,7 @@ export default function App() {
           if (prefsRef.current.ui.showPerfOverlay && perfTextRef.current) {
             const p = snap.perf;
             perfTextRef.current.textContent =
-              `${Math.round(p.fps)} FPS · ${p.frameTimeMs.toFixed(1)} ms · ${p.drawCalls} calls · ${p.shadowUpdates} shd\n` +
-              `${p.triangles.toLocaleString()} tris · G ${p.geometryMb.toFixed(2)}MB · T ${p.textureMb.toFixed(1)}MB\n` +
-              `${p.activeInstances.toLocaleString()} inst · ${p.uniqueMaterials} mats · LOD ${p.lodSummary}`;
+              `${Math.round(p.fps)} FPS · ${p.frameTimeMs.toFixed(1)} ms · ${p.uniqueMaterials} mats · LOD ${p.lodSummary}`;
           }
         },
         onMuteChange: (nextMuted) => {
@@ -700,6 +786,7 @@ export default function App() {
       smoothness: prefsRef.current.ui.cameraSmoothness,
     });
     engine.setKeyBindings(prefsRef.current.keyBindings);
+    engine.setGraphicsQuality(prefsRef.current.ui.graphicsQuality ?? 'auto');
 
     engineRef.current = engine;
     const initMinimap = engine.getTrackMinimapData();
@@ -1133,8 +1220,11 @@ export default function App() {
           randomRoutes={randomRoutes}
           routeVariantLabel={routeVariantLabel}
           driverLevel={saveData.level}
+          driverXp={saveData.xp}
           driverTitle={activeDriverTitle}
           credits={saveData.credits}
+          trackMinimapData={trackMinimapData}
+          bestLapRecord={saveData.trackRecords[selectedMapId]?.bestLapTime ?? null}
           onSelectMap={handleSelectMap}
           onSelectMode={handleSelectMode}
           onSelectLaps={handleSelectLaps}
@@ -1203,13 +1293,15 @@ export default function App() {
         unitLabel={prefs.ui.unitSystem === 'kmh' ? 'KM/H' : 'MPH'}
         refs={{
           posValRef,
+          posTotalRef,
           lapValRef,
           centerLapValRef,
           modeLabelRef,
           modePrimaryRef,
+          modeDeltaRef,
           modeSecondaryRef,
           statusPillRef,
-          leaderboardRowRef,
+          leaderboardListRef,
           driftScoreValRef,
           driftMultValRef,
           driftFillRef,
@@ -1221,8 +1313,10 @@ export default function App() {
           speedoClusterRef,
           overdriveLabelRef,
           boostFillRef,
+          boostPctRef,
           boostSegmentRefs,
           progressFillRef,
+          progressArrowRef,
           waterBadgeRef,
           driftBadgeRef,
           driftDegRef,
@@ -1233,6 +1327,7 @@ export default function App() {
           minimapRef,
           perfTextRef,
           shiftLedRefs,
+          rpmLedRefs,
           telemetryAvgRef,
           telemetryDriftRef,
           telemetryBoostRef,
@@ -1280,6 +1375,8 @@ export default function App() {
           finishSummary={finishSummary}
           rewards={lastRewards}
           hasReplay={engineRef.current?.hasReplayData() ?? false}
+          totalXp={saveData.xp}
+          unitLabel={prefs.ui.unitSystem === 'kmh' ? 'KM/H' : 'MPH'}
           championship={championship}
           onStartReplay={handleStartReplay}
           onEnterPhoto={handleEnterPhoto}

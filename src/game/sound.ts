@@ -1,3 +1,4 @@
+import { HowlerAudioLayer } from './engine/audioEnhancer';
 import { mulberry32 } from './engine/rng';
 import { AudioSettings } from './types';
 
@@ -57,6 +58,7 @@ const PROFILE_TUNINGS: Record<EngineProfile, ProfileTuning> = {
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
+  private howlerLayer = new HowlerAudioLayer();
   private masterGain: GainNode | null = null;
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
@@ -87,6 +89,7 @@ export class SoundEngine {
   private musicActive = false;
 
   unlock(): void {
+    this.howlerLayer.unlock();
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
@@ -192,11 +195,33 @@ export class SoundEngine {
 
   setVolumes(settings: AudioSettings): void {
     this.audioSettings = { ...settings };
+    this.howlerLayer.setMuted(settings.muted);
+    this.howlerLayer.setVolumes(settings.masterVolume, settings.sfxVolume);
     if (this.ctx && this.masterGain) {
       const target = settings.muted ? 0 : Math.max(0, Math.min(1, settings.masterVolume));
       this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
     }
     this.syncMusicLoop();
+  }
+
+  updateSpatialListener(
+    x: number,
+    y: number,
+    z: number,
+    forwardX: number,
+    forwardZ: number,
+  ): void {
+    this.howlerLayer.updateListener(x, y, z, forwardX, forwardZ);
+  }
+
+  playSpatialPassBy(x: number, y: number, z: number, speedNorm: number): void {
+    this.howlerLayer.playSpatialPassBy('ai-passby', {
+      x,
+      y,
+      z,
+      volume: Math.min(0.8, 0.25 + speedNorm * 0.5),
+      rate: 0.85 + speedNorm * 0.45,
+    });
   }
 
   setMuted(muted: boolean): void {
@@ -478,6 +503,7 @@ export class SoundEngine {
     this.engineOsc2 = null;
     this.engineFilter = null;
     this.engineGain = null;
+    this.howlerLayer.dispose();
     this.tireNoiseSource = null;
     this.waterNoiseSource = null;
   }

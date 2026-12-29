@@ -8,6 +8,7 @@ export interface MinimapHandle {
 interface MinimapCanvasProps {
   trackData: MinimapTrackData | null;
   mapName?: string;
+  lengthLabel?: string;
   visible: boolean;
   refHandle: React.RefObject<MinimapHandle | null>;
 }
@@ -38,22 +39,11 @@ function drawMinimapFrame(
 
   ctx.clearRect(0, 0, w, h);
 
-  // Subtle tactical grid overlay
-  ctx.beginPath();
-  const gridStep = 18;
-  for (let gx = gridStep; gx < w; gx += gridStep) {
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, h);
-  }
-  for (let gy = gridStep; gy < h; gy += gridStep) {
-    ctx.moveTo(0, gy);
-    ctx.lineTo(w, gy);
-  }
-  ctx.lineWidth = 0.75;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
-  ctx.stroke();
+  // Subtle glow drop behind track ribbon so borderless minimap stays crisp over any terrain
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
+  ctx.shadowBlur = 8;
 
-  // Main circuit — crisp outer border + darker inner asphalt ribbon
   if (trackData.mainLoop.length > 1) {
     const traceLoop = () => {
       ctx.beginPath();
@@ -67,15 +57,17 @@ function drawMinimapFrame(
     ctx.lineCap = 'round';
 
     traceLoop();
-    ctx.lineWidth = 7.5;
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.44)';
+    ctx.lineWidth = 8.5;
+    ctx.strokeStyle = 'rgba(241, 245, 249, 0.88)';
     ctx.stroke();
 
+    ctx.shadowBlur = 0;
     traceLoop();
-    ctx.lineWidth = 4.6;
-    ctx.strokeStyle = 'rgba(42, 48, 58, 0.9)';
+    ctx.lineWidth = 5.2;
+    ctx.strokeStyle = 'rgba(44, 52, 66, 0.92)';
     ctx.stroke();
   }
+  ctx.restore();
 
   // 360° circular drive-around roundabouts
   if (trackData.roundabouts && trackData.roundabouts.length > 0) {
@@ -90,21 +82,15 @@ function drawMinimapFrame(
       ctx.beginPath();
       ctx.arc(cx, cy, midR, 0, Math.PI * 2);
       ctx.lineWidth = ringW;
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.48)';
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-      ctx.fillStyle = '#121822';
+      ctx.fillStyle = 'rgba(18, 24, 34, 0.9)';
       ctx.fill();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
-      ctx.lineWidth = 0.85;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
       ctx.stroke();
     }
   }
@@ -118,67 +104,70 @@ function drawMinimapFrame(
       else ctx.lineTo(toX(pt.x), toY(pt.z));
     });
     ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(245, 193, 71, 0.72)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
     ctx.stroke();
     ctx.setLineDash([]);
   }
 
-  // Start/finish subtle tick bar
+  // Start/finish marker bar
   if (trackData.mainLoop.length > 1) {
     const s0 = trackData.mainLoop[0];
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(toX(s0.x) - 3.5, toY(s0.z) - 1.5, 7, 3);
   }
 
-  // AI racers — cyan dots matching reference HUD
-  for (const d of dots) {
+  // AI racers — cyan/sky dots (plus gold for trailing dots)
+  for (let i = 0; i < dots.length; i++) {
+    const d = dots[i];
     if (d.isPlayer || d.eliminated) continue;
     const dx = toX(d.x);
     const dy = toY(d.z);
     ctx.beginPath();
     ctx.arc(dx, dy, 3.6, 0, Math.PI * 2);
-    ctx.fillStyle = '#22d3ee';
+    ctx.fillStyle = i % 2 === 0 ? '#22d3ee' : '#fbbf24';
     ctx.fill();
-    ctx.lineWidth = 1.1;
-    ctx.strokeStyle = 'rgba(12, 18, 28, 0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(12, 18, 28, 0.92)';
     ctx.stroke();
   }
 
-  // Player — directional orange arrow/chevron with crisp white outline
+  // Player — directional orange arrow + crisp YOU label
   const player = dots.find((d) => d.isPlayer);
   if (player) {
     const px = toX(player.x);
     const py = toY(player.z);
-    // In world coords, yaw=0 faces -Z (up on minimap), positive yaw turns left (CCW)
     const angle = -(player.yaw ?? 0);
 
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(angle);
-
-    // Subtle soft glow ring
     ctx.beginPath();
-    ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 106, 26, 0.25)';
-    ctx.fill();
-
-    // Directional marker arrow
-    ctx.beginPath();
-    ctx.moveTo(0, -6.8);
-    ctx.lineTo(4.8, 4.6);
-    ctx.lineTo(0, 2.5);
-    ctx.lineTo(-4.8, 4.6);
+    ctx.moveTo(0, -8.5);
+    ctx.lineTo(6.0, 5.2);
+    ctx.lineTo(0, 2.4);
+    ctx.lineTo(-6.0, 5.2);
     ctx.closePath();
-    ctx.fillStyle = '#ff6a1a';
+    ctx.fillStyle = '#f97316';
     ctx.fill();
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
+    ctx.restore();
+
+    // Compact floating YOU tag beside player marker
+    ctx.save();
+    ctx.font = '800 9.5px "Oxanium", system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    const labelX = px < w - 34 ? px + 9 : px - 30;
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = '#fb923c';
+    ctx.fillText('YOU', labelX, py);
     ctx.restore();
   }
 }
 
-export function MinimapCanvas({ trackData, mapName, visible, refHandle }: MinimapCanvasProps) {
+export function MinimapCanvas({ trackData, mapName, lengthLabel, visible, refHandle }: MinimapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const boundsRef = useRef<MinimapBounds>({
     minX: 0,
@@ -217,9 +206,9 @@ export function MinimapCanvas({ trackData, mapName, visible, refHandle }: Minima
     const spanX = Math.max(1, maxX - minX);
     const spanZ = Math.max(1, maxZ - minZ);
     const cw = 188;
-    const ch = 136;
-    const padX = 18;
-    const padZ = 14;
+    const ch = 148;
+    const padX = 22;
+    const padZ = 16;
     const scale = Math.min((cw - padX * 2) / spanX, (ch - padZ * 2) / spanZ);
     boundsRef.current = {
       minX,
@@ -240,33 +229,35 @@ export function MinimapCanvas({ trackData, mapName, visible, refHandle }: Minima
   if (!visible) return null;
 
   return (
-    <div
-      data-testid="hud-minimap"
-      className="relative overflow-hidden rounded-xl border border-white/16 bg-[#141a24]/82 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md"
-    >
-      <canvas
-        ref={canvasRef}
-        width={188}
-        height={136}
-        className="block h-[112px] w-[156px] sm:h-[132px] sm:w-[184px]"
-      />
-
-      {/* North compass badge (bottom-right) */}
-      <div className="pointer-events-none absolute right-2.5 bottom-7 flex flex-col items-center gap-0.5 text-slate-200/90">
-        <span className="font-display text-[9px] leading-none font-bold tracking-wider">N</span>
-        <div className="flex h-5 w-5 items-center justify-center rounded-full border border-white/50 bg-[#0d121c]/80">
-          <svg viewBox="0 0 16 16" className="h-3 w-3" aria-hidden="true">
-            <polygon points="8,2.2 11.4,12.2 8,9.8 4.6,12.2" fill="#f8fafc" />
-          </svg>
+    <div data-testid="hud-minimap" className="relative flex flex-col">
+      <div className="relative">
+        <canvas
+          ref={canvasRef}
+          width={188}
+          height={148}
+          className="block h-[126px] w-[160px] sm:h-[144px] sm:w-[184px]"
+        />
+        {/* Crisp floating North compass rose (bottom-right) */}
+        <div className="pointer-events-none absolute right-0.5 bottom-2 flex flex-col items-center gap-0.5 text-white">
+          <span className="hud-shadow font-display text-[9px] leading-none font-bold tracking-wider">N</span>
+          <div className="flex h-6 w-6 items-center justify-center rounded-full border border-white/75 bg-[#0f1520]/65 backdrop-blur-sm">
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
+              <polygon points="8,2 11.4,12.2 8,9.8 4.6,12.2" fill="#ffffff" />
+            </svg>
+          </div>
         </div>
       </div>
 
-      {/* Map name footer bar (bottom-left) */}
+      {/* Clean floating map caption */}
       {mapName && (
-        <div className="border-t border-white/10 bg-[#0f141e]/68 px-2.5 py-1">
-          <span className="block max-w-[140px] truncate text-[9px] font-semibold tracking-[0.12em] text-slate-200/90 uppercase">
-            {mapName}
-          </span>
+        <div className="hud-shadow mt-0.5 flex items-center gap-1.5 text-[10px] font-bold tracking-[0.1em] text-slate-100/95 uppercase">
+          <span className="max-w-[148px] truncate">{mapName}</span>
+          {lengthLabel && (
+            <>
+              <span className="text-white/45">·</span>
+              <span className="font-display text-slate-200/90">{lengthLabel}</span>
+            </>
+          )}
         </div>
       )}
     </div>

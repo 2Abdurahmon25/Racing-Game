@@ -130,7 +130,7 @@ export function SettingsModal({
         <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
           <div>
             <span className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
-              Salmon Drift v3.6.3 · Preferences
+              Salmon Drift v4 · Preferences
             </span>
             <h2 className="font-display mt-0.5 text-2xl leading-none font-bold text-white sm:text-3xl">
               Settings
@@ -282,6 +282,27 @@ export function SettingsModal({
 
           {tab === 'camera' && (
             <div className="space-y-4">
+              <div className="glass-card rounded-xl p-3.5">
+                <div className="mb-2 text-xs font-bold text-white">Graphics Quality (Auto adapts with hysteresis)</div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(['low', 'medium', 'high', 'auto'] as const).map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      data-testid={`quality-btn-${tier}`}
+                      onClick={() => setUi('graphicsQuality', tier)}
+                      className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold uppercase transition-all ${
+                        (prefs.ui.graphicsQuality ?? 'auto') === tier
+                          ? 'border border-orange-300/70 bg-orange-500/25 text-orange-100'
+                          : 'glass-card text-slate-300'
+                      }`}
+                    >
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="glass-card rounded-xl p-3.5">
                 <div className="mb-2 text-xs font-bold text-white">Active Camera Angle (press C in race)</div>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">

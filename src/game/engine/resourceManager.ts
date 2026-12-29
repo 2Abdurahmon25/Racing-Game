@@ -1,5 +1,17 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'meshoptimizer';
 import { GameTextures } from '../textures';
+
+/**
+ * Creates a Three.js GLTFLoader configured with meshoptimizer's MeshoptDecoder
+ * for fast loading of compressed .glb vehicles, wheels, spoilers, and props.
+ */
+export function createOptimizedGltfLoader(): GLTFLoader {
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  return loader;
+}
 
 const TEXTURE_KEYS = [
   'map',
@@ -80,6 +92,14 @@ export function disposeObject3DTree(
 
     if (anyObj.geometry && !seenGeos.has(anyObj.geometry)) {
       seenGeos.add(anyObj.geometry);
+      const bvhGeo = anyObj.geometry as THREE.BufferGeometry & { disposeBoundsTree?: () => void };
+      if (typeof bvhGeo.disposeBoundsTree === 'function') {
+        try {
+          bvhGeo.disposeBoundsTree();
+        } catch {
+          // Ignore if no bounds tree attached
+        }
+      }
       anyObj.geometry.dispose();
     }
 

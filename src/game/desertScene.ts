@@ -1,19 +1,9 @@
 import * as THREE from 'three';
-import { Reflector } from 'three/addons/objects/Reflector.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { buildForzaCar, ForzaCarRig } from './carBuilder';
 import {
   CarId,
   createDefaultVisualConfig,
   getCarSpec,
-  getPaintFinishSpec,
-  getRimFinish,
-  getWindowTintSpec,
   RimFinishId,
 } from './cars';
 import { buildGarageStage, GarageStage } from './garageStage';
@@ -31,10 +21,7 @@ import {
   stepRace,
 } from './raceLogic';
 import {
-  createCausticWaterMaterial,
-  createColorGradingShader,
   createGodRayMaterial,
-  createRadialMotionBlurShader,
   createSandFogMaterial,
   createSplashRingMaterial,
   createVolumetricSmokeMaterial,
@@ -51,7 +38,6 @@ import { createGameTextures, GameTextures } from './textures';
 import { buildTrack, rollRouteSeed, sampleTrackAt, TrackData } from './track';
 import {
   buildMapLandmarks,
-  buildMotorsportGantry,
   buildRoadsideMotorsportProps,
 } from './worldProps';
 import { buildFoliageAndScrub, vegetationWindUniform } from './vegetation';
@@ -59,8 +45,7 @@ import { buildCircuitProps } from './circuitProps';
 import { buildMapScenery } from './mapScenery';
 import { buildRiverCrossingVisuals } from './riverCrossings';
 import { buildAdditionalRoadProps } from './roadProps';
-import { buildRoadSurfaceAndDetails, RoadWetnessHandle } from './roadSurface';
-
+import { RoadWetnessHandle } from './roadSurface';
 import {
   createInitialModeState,
   getModeDefinition,
@@ -79,6 +64,57 @@ import {
   resetGeometryOptStats,
 } from './engine/geometryOpt';
 import { ChunkLodManager } from './engine/chunkCuller';
+import { focusGameCanvas } from './engine/focusManager';
+import {
+  applyCaliperColorToRig,
+  applyExhaustStyleToRig,
+  applyLiveryPatternToRig,
+  applyPaintColorToRig,
+  applyPaintFinishToRig,
+  applyRimFinishToRig,
+  applySpoilerStyleToRig,
+  applyUnderglowToRig,
+  applyWheelStyleToRig,
+  applyWindowTintToRig,
+  getGarageCameraTarget,
+} from './engine/garageController';
+import {
+  captureCanvasScreenshot,
+  clampCameraSettings,
+  clampPhotoFov,
+  clampReplaySpeed,
+  isCloseCameraPreset,
+  lerpAngle,
+  nextChaseCameraPreset,
+} from './engine/cameraController';
+import {
+  DEBRIS_POOL_SIZE,
+  DebrisChunk,
+  PUFF_POOL_SIZE,
+  PuffParticle,
+  QuarksVfxBridge,
+  SKID_POOL_SIZE,
+  SkidMark,
+  SPARK_POOL_SIZE,
+  SparkStreak,
+  SplashRing,
+  VAPOR_POOL_SIZE,
+  VaporSegment,
+  VolumetricBlast,
+} from './engine/vfxSystem';
+import {
+  AutoQualityController,
+  createPostProcessingPipeline,
+  PostFxHandle,
+  ResolvedQualityTier,
+} from './engine/postProcessing';
+import { attachDevTools, DevToolsHandle } from './engine/devTools';
+import {
+  buildTrackAndRiverWorld,
+  createSoftAutoEnvScene,
+  EffectiveAtmosphere,
+  resolveEffectiveAtmosphere,
+} from './world/worldBuilder';
 import { GamepadPoller } from './input/gamepadAndTouch';
 import { DEFAULT_KEY_BINDINGS } from './storage/localSettings';
 import {
@@ -86,6 +122,7 @@ import {
   ChaseCameraPreset,
   ExhaustStyle,
   GarageCameraPreset,
+  GraphicsQuality,
   KeyBindings,
   LiveryPattern,
   ModeLiveStatus,
@@ -101,11 +138,15 @@ import {
   WindowTint,
 } from './types';
 
+export { resolveEffectiveAtmosphere };
+
 export interface MinimapTrackData {
   mainLoop: Array<{ x: number; z: number }>;
   shortcutPath: Array<{ x: number; z: number }>;
   roundabouts?: Array<{ x: number; z: number; outerRadius: number; islandRadius: number }>;
   routeVariantLabel?: string;
+  totalLengthKm?: number;
+  elevationProfile?: number[];
 }
 
 export interface MinimapRacerDot {
@@ -119,18 +160,21 @@ export interface MinimapRacerDot {
 export interface HudLeaderboardEntry {
   id: string;
   tag: string;
+  number: string;
+  driverName: string;
+  gapSec: number;
   position: number;
   isPlayer: boolean;
   eliminated: boolean;
 }
 
-const RACER_NUMBER_TAGS: Record<string, string> = {
-  'ai-1': '#42',
-  'ai-2': '#18',
-  'ai-3': '#07',
-  'ai-4': '#24',
-  'ai-5': '#88',
-  player: 'YOU',
+const RACER_PROFILES: Record<string, { number: string; name: string }> = {
+  'ai-1': { number: '#42', name: 'M. CHEN' },
+  'ai-2': { number: '#18', name: 'V. ALONSO' },
+  'ai-3': { number: '#11', name: 'K. SMITH' },
+  'ai-4': { number: '#23', name: 'J. PEREZ' },
+  'ai-5': { number: '#88', name: 'T. SATO' },
+  player: { number: '#07', name: 'YOU' },
 };
 
 export interface HudLiveSnapshot {
@@ -206,103 +250,7 @@ export interface EngineCallbacks {
 }
 
 const FOG_LAYER = 2;
-const PUFF_POOL_SIZE = 96;
-const SKID_POOL_SIZE = 160;
-const DEBRIS_POOL_SIZE = 36;
-const SPARK_POOL_SIZE = 64;
-const VAPOR_POOL_SIZE = 110;
-
-interface PuffParticle {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  g: number;
-  life: number;
-  maxLife: number;
-  baseScale: number;
-}
-
-interface DebrisChunk {
-  x: number;
-  y: number;
-  z: number;
-  rx: number;
-  ry: number;
-  rz: number;
-  rotX: number;
-  rotY: number;
-  rotZ: number;
-  sx: number;
-  sy: number;
-  sz: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-  maxLife: number;
-  baseScale: number;
-}
-
-interface SplashRing {
-  mesh: THREE.Mesh;
-  mat: THREE.ShaderMaterial;
-  life: number;
-  maxLife: number;
-  baseScale: number;
-}
-
-interface SkidMark {
-  x: number;
-  z: number;
-  yaw: number;
-  life: number;
-  maxLife: number;
-}
-
-interface VolumetricBlast {
-  mesh: THREE.Mesh;
-  mat: THREE.ShaderMaterial;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-  maxLife: number;
-  startScale: number;
-  endScale: number;
-}
-
-interface SparkStreak {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  r: number;
-  g: number;
-  b: number;
-  life: number;
-  maxLife: number;
-}
-
-interface VaporSegment {
-  mx: number;
-  my: number;
-  mz: number;
-  qx: number;
-  qy: number;
-  qz: number;
-  qw: number;
-  sx: number;
-  sy: number;
-  sz: number;
-  life: number;
-  maxLife: number;
-  baseOpacity: number;
-}
+const ROAD_HANDLES: RoadWetnessHandle[] = [];
 
 function detectSoftwareGl(): boolean {
   try {
@@ -326,335 +274,6 @@ function addUv2(geo: THREE.BufferGeometry): void {
   }
 }
 
-function lerpAngle(a: number, b: number, t: number): number {
-  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
-  if (diff < -Math.PI) diff += Math.PI * 2;
-  return a + diff * t;
-}
-
-/**
- * Soft, balanced automotive reflection environment (avoids RoomEnvironment's 10x HDR light boxes
- * that cause specular & UnrealBloomPass whiteouts on real GPUs).
- */
-function createSoftAutoEnvScene(): THREE.Scene {
-  const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x1c2434);
-
-  const skyBand = new THREE.Mesh(
-    new THREE.SphereGeometry(20, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0x3b4c68, side: THREE.BackSide }),
-  );
-  envScene.add(skyBand);
-
-  const warmStrip = new THREE.Mesh(
-    new THREE.PlaneGeometry(14, 4),
-    new THREE.MeshBasicMaterial({ color: 0xa89278, side: THREE.DoubleSide }),
-  );
-  warmStrip.position.set(-6, 8, 5);
-  warmStrip.lookAt(0, 0, 0);
-  envScene.add(warmStrip);
-
-  const coolStrip = new THREE.Mesh(
-    new THREE.PlaneGeometry(14, 4),
-    new THREE.MeshBasicMaterial({ color: 0x6b8aa8, side: THREE.DoubleSide }),
-  );
-  coolStrip.position.set(7, 7, -6);
-  coolStrip.lookAt(0, 0, 0);
-  envScene.add(coolStrip);
-
-  const groundBounce = new THREE.Mesh(
-    new THREE.PlaneGeometry(28, 28),
-    new THREE.MeshBasicMaterial({ color: 0x262022, side: THREE.DoubleSide }),
-  );
-  groundBounce.rotation.x = -Math.PI / 2;
-  groundBounce.position.y = -4;
-  envScene.add(groundBounce);
-
-  return envScene;
-}
-
-interface EffectiveAtmosphere {
-  effectiveWeather: 'clear' | 'sandstorm' | 'rain' | 'snow';
-  weatherGripMult: number;
-  sunDir: [number, number, number];
-  skyTopColor: number;
-  skyMidColor: number;
-  skyHorizonColor: number;
-  skySunColor: number;
-  fogColor: number;
-  fogDensity: number;
-  sandFogColor: number;
-  sandFogOpacity: number;
-  hemiSkyColor: number;
-  hemiGroundColor: number;
-  hemiIntensity: number;
-  sunLightColor: number;
-  sunLightIntensity: number;
-}
-
-export function resolveEffectiveAtmosphere(
-  cfg: MapConfig,
-  tod: TimeOfDay,
-  weather: WeatherType,
-): EffectiveAtmosphere {
-  const effectiveWeather: 'clear' | 'sandstorm' | 'rain' | 'snow' =
-    weather === 'auto' ? cfg.defaultWeather : weather;
-  const weatherGripMult =
-    effectiveWeather === 'snow'
-      ? 0.80
-      : effectiveWeather === 'rain'
-      ? 0.85
-      : effectiveWeather === 'sandstorm'
-      ? 0.94
-      : 1.0;
-
-  let sunDir: [number, number, number] = [...cfg.sunDir];
-  let skyTopColor = cfg.skyTopColor;
-  let skyMidColor = cfg.skyMidColor;
-  let skyHorizonColor = cfg.skyHorizonColor;
-  let skySunColor = cfg.skySunColor;
-  let fogColor = cfg.fogColor;
-  let fogDensity = cfg.fogDensity;
-  let sandFogColor = cfg.sandFogColor;
-  let sandFogOpacity = cfg.sandFogOpacity;
-  let hemiSkyColor = cfg.hemiSkyColor;
-  let hemiGroundColor = cfg.hemiGroundColor;
-  let hemiIntensity = cfg.hemiIntensity;
-  let sunLightColor = cfg.sunLightColor;
-  let sunLightIntensity = cfg.sunLightIntensity;
-
-  if (tod === 'dawn') {
-    sunDir = [0.64, 0.24, -0.72];
-    skyTopColor = 0x1b2b5c;
-    skyMidColor = 0x6274a8;
-    skyHorizonColor = 0xe8a58c;
-    skySunColor = 0xffd7b0;
-    fogColor = 0xc9968c;
-    hemiSkyColor = 0x8aa2d8;
-    hemiGroundColor = 0x6b4b46;
-    hemiIntensity = 0.48;
-    sunLightColor = 0xffc49c;
-    sunLightIntensity = 1.06;
-  } else if (tod === 'noon') {
-    sunDir = [-0.22, 0.78, -0.58];
-    skyTopColor = 0x1555ab;
-    skyMidColor = 0x66a8e8;
-    skyHorizonColor = 0xd6d2c8;
-    skySunColor = 0xf8f0dc;
-    fogColor = 0xd2c4b4;
-    hemiSkyColor = 0x8bc0f4;
-    hemiGroundColor = 0x8f6b54;
-    hemiIntensity = 0.50;
-    sunLightColor = 0xf5e9d4;
-    sunLightIntensity = 1.22;
-  } else if (tod === 'sunset') {
-    sunDir = [-0.72, 0.19, -0.66];
-    skyTopColor = 0x1b1d45;
-    skyMidColor = 0x6b4875;
-    skyHorizonColor = 0xe8895c;
-    skySunColor = 0xffc278;
-    fogColor = 0xc47e65;
-    hemiSkyColor = 0x8c70a8;
-    hemiGroundColor = 0x613d32;
-    hemiIntensity = 0.45;
-    sunLightColor = 0xffab6e;
-    sunLightIntensity = 1.12;
-  } else if (tod === 'night') {
-    sunDir = [-0.45, 0.34, -0.82];
-    skyTopColor = 0x070b18;
-    skyMidColor = 0x152246;
-    skyHorizonColor = 0x2e3b63;
-    skySunColor = 0x7da2e0;
-    fogColor = 0x141b30;
-    fogDensity = Math.max(fogDensity, 0.0024);
-    sandFogColor = 0x2a395c;
-    hemiSkyColor = 0x4b6ba8;
-    hemiGroundColor = 0x1d1a26;
-    hemiIntensity = 0.52;
-    sunLightColor = 0x8aaee8;
-    sunLightIntensity = 0.92;
-  }
-
-  if (effectiveWeather === 'sandstorm') {
-    fogDensity = Math.max(fogDensity, 0.0033);
-    sandFogOpacity = Math.max(sandFogOpacity, 0.52);
-  } else if (effectiveWeather === 'rain') {
-    fogDensity = Math.max(fogDensity, 0.0027);
-    sunLightIntensity *= 0.88;
-  } else if (effectiveWeather === 'snow') {
-    fogDensity = Math.max(fogDensity, 0.0028);
-    sandFogColor = 0xb5c6d9;
-    sandFogOpacity = Math.max(sandFogOpacity, 0.32);
-  } else if (effectiveWeather === 'clear') {
-    sandFogOpacity = Math.min(sandFogOpacity, 0.16);
-  }
-
-  return {
-    effectiveWeather,
-    weatherGripMult,
-    sunDir,
-    skyTopColor,
-    skyMidColor,
-    skyHorizonColor,
-    skySunColor,
-    fogColor,
-    fogDensity,
-    sandFogColor,
-    sandFogOpacity,
-    hemiSkyColor,
-    hemiGroundColor,
-    hemiIntensity,
-    sunLightColor,
-    sunLightIntensity,
-  };
-}
-
-const ROAD_HANDLES: RoadWetnessHandle[] = [];
-
-function buildTrackAndRiverWorld(
-  track: TrackData,
-  textures: GameTextures,
-  worldGroup: THREE.Group,
-  sunDir: THREE.Vector3,
-  isSoftwareGl: boolean,
-  waterMaterials: THREE.ShaderMaterial[],
-  beaconMaterials: THREE.MeshStandardMaterial[],
-  godRayMaterials: THREE.ShaderMaterial[],
-): Map<number, THREE.Object3D> {
-  const cfg = track.mapConfig;
-  const blockadeMeshes = new Map<number, THREE.Object3D>();
-  const roadSurface = buildRoadSurfaceAndDetails(track, textures, worldGroup, isSoftwareGl);
-  for (const h of roadSurface.handles) ROAD_HANDLES.push(h);
-  for (const bm of roadSurface.beaconMaterials) beaconMaterials.push(bm);
-
-  worldGroup.add(buildMotorsportGantry(track, isSoftwareGl));
-
-  const barrierMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: textures.barrier,
-    roughness: 0.78,
-    metalness: 0.08,
-  });
-
-  for (const rv of track.rivers) {
-    const rGroup = new THREE.Group();
-    rGroup.position.set(rv.x, 0, rv.z);
-    rGroup.rotation.y = Math.atan2(-rv.tx, -rv.tz);
-
-    const bedGeo = new THREE.PlaneGeometry(rv.riverSpan, rv.riverWidth + 1.6);
-    bedGeo.rotateX(-Math.PI / 2);
-    const bedMat = new THREE.MeshStandardMaterial({
-      color: cfg.waterDeepColor,
-      roughness: 0.9,
-      metalness: 0.0,
-    });
-    const bed = new THREE.Mesh(bedGeo, bedMat);
-    bed.position.y = 0.06;
-    rGroup.add(bed);
-
-    if (!isSoftwareGl) {
-      const mirrorGeo = new THREE.PlaneGeometry(rv.riverSpan, rv.riverWidth);
-      const mirror = new Reflector(mirrorGeo, {
-        clipBias: 0.003,
-        textureWidth: 512,
-        textureHeight: 512,
-        color: 0x457387,
-      });
-      mirror.rotation.x = -Math.PI / 2;
-      mirror.position.y = 0.14;
-      rGroup.add(mirror);
-    }
-
-    const waterGeo = new THREE.PlaneGeometry(rv.riverSpan, rv.riverWidth, 32, 12);
-    const waterMat = createCausticWaterMaterial(sunDir, !isSoftwareGl, {
-      deep: cfg.waterDeepColor,
-      shallow: cfg.waterShallowColor,
-      sky: cfg.waterSkyColor,
-    });
-    waterMaterials.push(waterMat);
-    const waterMesh = new THREE.Mesh(waterGeo, waterMat);
-    waterMesh.rotation.x = -Math.PI / 2;
-    waterMesh.position.y = 0.18;
-    rGroup.add(waterMesh);
-
-    const guideMat = new THREE.MeshStandardMaterial({
-      color: 0x00f5d4,
-      emissive: 0x00e5c3,
-      emissiveIntensity: 1.9,
-      roughness: 0.2,
-    });
-    const pylonSteelMat = new THREE.MeshStandardMaterial({ color: 0x262b36, metalness: 0.85, roughness: 0.3 });
-    for (const side of [-1, 1]) {
-      const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 2.2, 8), pylonSteelMat);
-      pylon.position.set(rv.gapCenterLat + side * (rv.gapHalfWidth - 0.1), 1.1, 0);
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), guideMat);
-      cap.position.set(rv.gapCenterLat + side * (rv.gapHalfWidth - 0.1), 2.35, 0);
-      rGroup.add(pylon, cap);
-    }
-
-    const rayMat = createGodRayMaterial(cfg.skySunColor, 0.085);
-    godRayMaterials.push(rayMat);
-    const ray = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 16, 62, 14, 1, true), rayMat);
-    ray.position.set(rv.gapCenterLat, 26, -6);
-    ray.rotation.set(0.38, 0, -0.45);
-    rGroup.add(ray);
-
-    worldGroup.add(rGroup);
-
-    for (const blk of rv.blockades) {
-      const bGroup = new THREE.Group();
-      bGroup.position.set(blk.x, 0, blk.z);
-      bGroup.rotation.y = Math.atan2(-blk.tx, -blk.tz);
-
-      const width = blk.halfWidth * 2;
-      const base = new THREE.Mesh(new THREE.BoxGeometry(width, 0.65, blk.halfDepth * 2), barrierMat);
-      base.position.y = 0.36;
-      base.castShadow = !isSoftwareGl;
-      base.receiveShadow = true;
-      bGroup.add(base);
-
-      const top = new THREE.Mesh(new THREE.BoxGeometry(width, 0.95, blk.halfDepth * 1.15), barrierMat);
-      top.position.y = 1.08;
-      top.castShadow = !isSoftwareGl;
-      top.receiveShadow = true;
-      bGroup.add(top);
-
-      const beaconCount = Math.max(2, Math.floor(width / 3.4));
-      for (let i = 0; i < beaconCount; i++) {
-        const bx = -blk.halfWidth + (width / (beaconCount + 1)) * (i + 1);
-        const bMat = new THREE.MeshStandardMaterial({
-          color: 0xffaa00,
-          emissive: 0xff6b00,
-          emissiveIntensity: 2.6,
-        });
-        beaconMaterials.push(bMat);
-        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), bMat);
-        lamp.position.set(bx, 1.82, 0);
-        bGroup.add(lamp);
-      }
-
-      worldGroup.add(bGroup);
-      blockadeMeshes.set(blk.id, bGroup);
-    }
-  }
-
-  // Coastal twilight ocean surf shelf for Obsidian Coast
-  if (cfg.hasOceanShelf) {
-    const oceanGeo = new THREE.PlaneGeometry(520, 920, 36, 36);
-    const oceanMat = createCausticWaterMaterial(sunDir, true, {
-      deep: cfg.oceanColor,
-      shallow: cfg.waterShallowColor,
-      sky: cfg.waterSkyColor,
-    });
-    waterMaterials.push(oceanMat);
-    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-    oceanMesh.rotation.x = -Math.PI / 2;
-    oceanMesh.position.set(cfg.center.x + 365, -0.45, cfg.center.z);
-    worldGroup.add(oceanMesh);
-  }
-
-  return blockadeMeshes;
-}
 
 export class DesertRaceEngine {
   private container: HTMLElement;
@@ -670,11 +289,12 @@ export class DesertRaceEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
-  private fogCompositePass: ShaderPass | null = null;
-  private motionBlurPass: ShaderPass | null = null;
-  private colorGradePass: ShaderPass | null = null;
+  private postFx: PostFxHandle | null = null;
+  private qualityPref: GraphicsQuality = 'auto';
+  private qualityController: AutoQualityController;
+  private quarksVfx: QuarksVfxBridge;
+  private devTools: DevToolsHandle | null = null;
+  private fogDensityScale = 1.0;
   private fogCamera: THREE.PerspectiveCamera;
   private fogRT: THREE.WebGLRenderTarget;
   private fogOverlayScene: THREE.Scene;
@@ -921,6 +541,7 @@ export class DesertRaceEngine {
       this.selectedPaintColor,
     );
     this.isSoftwareGl = detectSoftwareGl();
+    this.qualityController = new AutoQualityController(this.isSoftwareGl, this.qualityPref);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -1234,53 +855,44 @@ export class DesertRaceEngine {
     this.explosionLight.position.set(0, 3, 0);
     this.scene.add(this.explosionLight);
 
+    this.quarksVfx = new QuarksVfxBridge(this.scene, this.isSoftwareGl ? 'mobile' : 'desktop');
+
     if (!this.isSoftwareGl) {
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      // Technique #4: Composite half-resolution fog pass over main scene before bloom & grading
-      this.fogCompositePass = new ShaderPass({
-        uniforms: {
-          tDiffuse: { value: null },
-          tFog: { value: this.fogRT.texture },
-          uFogEnabled: { value: 1.0 },
+      this.postFx = createPostProcessingPipeline(
+        this.renderer,
+        this.scene,
+        this.camera,
+        this.qualityController.getTier(),
+      );
+    }
+
+    if (import.meta.env.DEV) {
+      void attachDevTools(this.container, this.renderer, {
+        cameraFov: this.cameraFovBase,
+        fogDensityScale: this.fogDensityScale,
+        bloomIntensity: 0.42,
+        sunElevation: 0.45,
+        onChange: (patch) => {
+          if (patch.cameraFov !== undefined) this.cameraFovBase = patch.cameraFov;
+          if (patch.fogDensityScale !== undefined) {
+            this.fogDensityScale = patch.fogDensityScale;
+            this.applySceneAtmosphere();
+          }
+          if (patch.bloomIntensity !== undefined) {
+            this.postFx?.setBloomIntensity(patch.bloomIntensity);
+          }
+          if (patch.sunElevation !== undefined) {
+            this.sunDir.y = Math.max(0.08, patch.sunElevation);
+            this.sunDir.normalize();
+            this.sunLight.position.copy(this.sunDir).multiplyScalar(110);
+            this.skyMat.uniforms.uSunDir.value.copy(this.sunDir);
+            this.shadowDirty = true;
+          }
         },
-        vertexShader: `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform sampler2D tDiffuse;
-          uniform sampler2D tFog;
-          uniform float uFogEnabled;
-          varying vec2 vUv;
-          void main() {
-            vec4 base = texture2D(tDiffuse, vUv);
-            if (uFogEnabled < 0.5) {
-              gl_FragColor = base;
-              return;
-            }
-            vec4 fog = texture2D(tFog, vUv);
-            gl_FragColor = vec4(mix(base.rgb, fog.rgb, fog.a), base.a);
-          }
-        `,
+      }).then((handle) => {
+        if (this.disposed) handle.dispose();
+        else this.devTools = handle;
       });
-      this.composer.addPass(this.fogCompositePass);
-      // Technique #4: Half-resolution bloom (4x lower fill-rate cost, naturally softer halo)
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(hw, hh), 0.52, 0.55, 1.05);
-      this.composer.addPass(this.bloomPass);
-      // Subtle edge-only radial motion blur (car stays razor sharp!)
-      this.motionBlurPass = new ShaderPass(createRadialMotionBlurShader());
-      this.composer.addPass(this.motionBlurPass);
-      // Warm sunlit highlights, cool shadows, S-curve contrast, subtle vignette & film grain
-      this.colorGradePass = new ShaderPass(createColorGradingShader());
-      this.colorGradePass.uniforms.uResolution.value.set(w, h);
-      this.composer.addPass(this.colorGradePass);
-      // Subpixel morphological AA: keeps bodywork shut-lines and guardrails crisp.
-      this.composer.addPass(new SMAAPass());
-      this.composer.addPass(new OutputPass());
     }
 
     // Pooled instanced weather precipitation (rain streaks, snowflakes, blowing sand particles)
@@ -1404,6 +1016,8 @@ export class DesertRaceEngine {
       this.waterMaterials,
       this.beaconMaterials,
       this.godRayMaterials,
+      ROAD_HANDLES,
+      this.qualityController.getTier() === 'high',
     );
     this.obstacleMeshes = buildCanyonRockFormations(
       this.track,
@@ -1540,33 +1154,44 @@ export class DesertRaceEngine {
       this.scene.background = new THREE.Color(0x10141f);
       this.scene.fog = new THREE.FogExp2(0x10141f, 0.011);
       this.scene.environmentIntensity = 0.68;
-      if (this.bloomPass) {
-        this.bloomPass.enabled = false;
-      }
-      if (this.motionBlurPass) {
-        this.motionBlurPass.uniforms.uBlurAmount.value = 0.0;
-      }
-      if (this.colorGradePass) {
-        this.colorGradePass.uniforms.uWarmth.value = 0.45;
-        this.colorGradePass.uniforms.uGrain.value = 0.012;
-        this.colorGradePass.uniforms.uVignette.value = 0.18;
-      }
+      this.postFx?.setBloomIntensity(0.0);
     } else {
       this.scene.background = new THREE.Color(atmos.fogColor);
-      this.scene.fog = new THREE.FogExp2(atmos.fogColor, atmos.fogDensity);
+      this.scene.fog = new THREE.FogExp2(atmos.fogColor, atmos.fogDensity * this.fogDensityScale);
       this.scene.environmentIntensity = 0.42;
-      if (this.bloomPass) {
-        this.bloomPass.enabled = true;
-        this.bloomPass.strength = 0.52;
-        this.bloomPass.radius = 0.55;
-        this.bloomPass.threshold = 1.05;
-      }
-      if (this.colorGradePass) {
-        this.colorGradePass.uniforms.uWarmth.value = this.launchOptions.timeOfDay === 'night' ? 0.5 : 1.0;
-        this.colorGradePass.uniforms.uGrain.value = 0.018;
-        this.colorGradePass.uniforms.uVignette.value = 0.24;
-      }
+      this.postFx?.setQuality(this.qualityController.getTier());
     }
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.qualityPref = quality;
+    const resolved = this.qualityController.setPreference(quality, this.isSoftwareGl);
+    this.applyResolvedQuality(resolved);
+  }
+
+  private applyResolvedQuality(tier: ResolvedQualityTier): void {
+    if (tier === 'high') {
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      this.sunLight.castShadow = !this.isSoftwareGl;
+      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.quarksVfx.setProfile('desktop');
+    } else if (tier === 'medium') {
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
+      this.sunLight.castShadow = !this.isSoftwareGl;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.quarksVfx.setProfile('desktop');
+    } else {
+      this.renderer.setPixelRatio(1);
+      this.sunLight.castShadow = false;
+      this.quarksVfx.setProfile('mobile');
+    }
+    this.postFx?.setQuality(tier);
+    this.worldGroup.traverse((obj) => {
+      if (obj.name === 'river-reflector') {
+        obj.visible = tier === 'high';
+      }
+    });
+    this.shadowDirty = true;
   }
 
   private syncStageVisibility(): void {
@@ -1803,160 +1428,61 @@ export class DesertRaceEngine {
     this.selectedPaintColor = color;
     const player = getPlayerRacer(this.state);
     player.color = color;
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      rig.paintMaterials.forEach((m) => m.color.setHex(color));
-    }
+    applyPaintColorToRig(this.rigs.get(player.id), color);
   }
 
   public setPaintFinish(finish: PaintFinish): void {
     this.selectedPaintFinish = finish;
-    const spec = getPaintFinishSpec(finish);
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      rig.paintMaterials.forEach((m) => {
-        m.metalness = spec.metalness;
-        m.roughness = spec.roughness;
-        m.clearcoat = spec.clearcoat;
-        m.clearcoatRoughness = spec.clearcoatRoughness;
-        m.normalScale.set(finish === 'matte' ? 0.05 : 0.025, finish === 'matte' ? 0.05 : 0.025);
-        m.reflectivity = finish === 'matte' ? 0.36 : 0.88;
-      });
-    }
+    applyPaintFinishToRig(this.rigs.get(getPlayerRacer(this.state).id), finish);
   }
 
   public setRimFinish(finish: RimFinishId): void {
     this.selectedRimFinish = finish;
-    const spec = getRimFinish(finish);
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      rig.rimMaterials.forEach((m) => {
-        m.color.setHex(spec.color);
-        m.metalness = spec.metalness;
-        m.roughness = spec.roughness;
-      });
-    }
+    applyRimFinishToRig(this.rigs.get(getPlayerRacer(this.state).id), finish);
   }
 
   public setWheelStyle(style: WheelStyle): void {
     this.selectedWheelStyle = style;
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      for (const grpMap of rig.wheelStyleGroups) {
-        (Object.keys(grpMap) as WheelStyle[]).forEach((k) => {
-          grpMap[k].visible = k === style;
-        });
-      }
-    }
+    applyWheelStyleToRig(this.rigs.get(getPlayerRacer(this.state).id), style);
   }
 
   public setWindowTint(tint: WindowTint): void {
     this.selectedWindowTint = tint;
-    const spec = getWindowTintSpec(tint);
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      rig.glassMaterials.forEach((m) => {
-        m.color.setHex(spec.color);
-        m.opacity = spec.opacity;
-      });
-    }
+    applyWindowTintToRig(this.rigs.get(getPlayerRacer(this.state).id), tint);
   }
 
   public setCaliperColor(color: number): void {
     this.selectedCaliperColor = color;
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      rig.caliperMaterials.forEach((m) => {
-        m.color.setHex(color);
-        m.emissive.setHex(color);
-      });
-    }
+    applyCaliperColorToRig(this.rigs.get(getPlayerRacer(this.state).id), color);
   }
 
   public setExhaustStyle(style: ExhaustStyle): void {
     this.selectedExhaustStyle = style;
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      (Object.keys(rig.exhaustGroups) as ExhaustStyle[]).forEach((k) => {
-        rig.exhaustGroups[k].visible = k === style;
-      });
-    }
+    applyExhaustStyleToRig(this.rigs.get(getPlayerRacer(this.state).id), style);
   }
 
   public setSpoilerStyle(style: SpoilerStyle): void {
     this.selectedSpoilerStyle = style;
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      (Object.keys(rig.spoilerGroups) as SpoilerStyle[]).forEach((k) => {
-        rig.spoilerGroups[k].visible = k === style;
-      });
-    }
+    applySpoilerStyleToRig(this.rigs.get(getPlayerRacer(this.state).id), style);
   }
 
   public setLiveryPattern(pattern: LiveryPattern): void {
     this.selectedLiveryPattern = pattern;
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      (Object.keys(rig.liveryGroups) as LiveryPattern[]).forEach((k) => {
-        rig.liveryGroups[k].visible = k === pattern;
-      });
-    }
+    applyLiveryPatternToRig(this.rigs.get(getPlayerRacer(this.state).id), pattern);
   }
 
   public setUnderglowColor(color: number | null): void {
     this.selectedUnderglowColor = color;
-    const player = getPlayerRacer(this.state);
-    const rig = this.rigs.get(player.id);
-    if (rig) {
-      if (rig.underglowLight) {
-        rig.underglowLight.intensity = color !== null ? 2.4 : 0;
-        if (color !== null) rig.underglowLight.color.setHex(color);
-      }
-      if (rig.underglowMesh) {
-        rig.underglowMesh.visible = color !== null;
-        if (color !== null) {
-          (rig.underglowMesh.material as THREE.MeshBasicMaterial).color.setHex(color);
-        }
-      }
-    }
+    applyUnderglowToRig(this.rigs.get(getPlayerRacer(this.state).id), color);
   }
 
   public setGarageCameraPreset(preset: GarageCameraPreset): void {
     const prev = this.garageCameraPreset;
     this.garageCameraPreset = preset;
-    if (preset === 'hero') {
-      this.garageTargetAzim = 2.38;
-      this.garageTargetElev = 0.22;
-      this.garageTargetDist = 8.4;
-    } else if (preset === 'front') {
-      this.garageTargetAzim = Math.PI - 0.15;
-      this.garageTargetElev = 0.16;
-      this.garageTargetDist = 7.4;
-    } else if (preset === 'rear') {
-      this.garageTargetAzim = 0.22;
-      this.garageTargetElev = 0.22;
-      this.garageTargetDist = 7.6;
-    } else if (preset === 'wheel') {
-      this.garageTargetAzim = 1.65;
-      this.garageTargetElev = 0.11;
-      this.garageTargetDist = 6.0;
-    } else if (preset === 'top') {
-      this.garageTargetAzim = 2.38;
-      this.garageTargetElev = 0.66;
-      this.garageTargetDist = 9.4;
-    } else if (preset === 'interior') {
-      this.garageTargetAzim = Math.PI - 0.28;
-      this.garageTargetElev = 0.14;
-      this.garageTargetDist = 5.4;
-    }
+    const tgt = getGarageCameraTarget(preset);
+    this.garageTargetAzim = tgt.azim;
+    this.garageTargetElev = tgt.elev;
+    this.garageTargetDist = tgt.dist;
     if (this.state.phase === 'garage' && (preset === 'interior' || prev === 'interior')) {
       this.garageOrbitAzim = this.garageTargetAzim;
       this.garageOrbitElev = this.garageTargetElev;
@@ -2011,12 +1537,7 @@ export class DesertRaceEngine {
 
   /** Restores keyboard focus to the game surface. */
   public focusGame(): void {
-    try {
-      this.renderer.domElement.focus({ preventScroll: true });
-      window.focus();
-    } catch {
-      /* focus can be rejected by the browser; input still works via window */
-    }
+    focusGameCanvas(this.renderer.domElement);
   }
 
   /** Re-seats the player car on the track centreline after being pinned. */
@@ -2149,7 +1670,7 @@ export class DesertRaceEngine {
   }
 
   public setReplaySpeed(speed: number): void {
-    this.replaySpeed = Math.max(0.25, Math.min(4, speed));
+    this.replaySpeed = clampReplaySpeed(speed);
   }
 
   public setReplayProgress(norm: number): void {
@@ -2199,12 +1720,11 @@ export class DesertRaceEngine {
   }
 
   public setPhotoFov(fov: number): void {
-    this.photoFov = Math.max(28, Math.min(85, fov));
+    this.photoFov = clampPhotoFov(fov);
   }
 
   public capturePhotoScreenshot(): string {
-    this.renderNow();
-    return this.renderer.domElement.toDataURL('image/png');
+    return captureCanvasScreenshot(this.renderer.domElement, () => this.renderNow());
   }
 
   public setTouchInput(partial: Partial<InputState>): void {
@@ -2217,7 +1737,7 @@ export class DesertRaceEngine {
     this.chaseCameraPreset = preset;
     if (
       this.state.phase === 'playing' &&
-      (preset === 'cockpit' || preset === 'hood' || preset === 'bumper' || prev === 'cockpit' || prev === 'hood' || prev === 'bumper')
+      (isCloseCameraPreset(preset) || isCloseCameraPreset(prev))
     ) {
       this.updateCamera(10, performance.now() * 0.001);
       this.renderNow();
@@ -2226,23 +1746,16 @@ export class DesertRaceEngine {
   }
 
   public cycleCameraPreset(): ChaseCameraPreset {
-    const order: ChaseCameraPreset[] = ['chase', 'far', 'hood', 'cockpit', 'bumper', 'cinematic'];
-    const idx = order.indexOf(this.chaseCameraPreset);
-    const next = order[(idx + 1) % order.length];
+    const next = nextChaseCameraPreset(this.chaseCameraPreset);
     this.setChaseCameraPreset(next);
     return next;
   }
 
   public setCameraSettings(settings: { fov?: number; shake?: number; smoothness?: number }): void {
-    if (settings.fov !== undefined) {
-      this.cameraFovBase = Math.max(52, Math.min(90, settings.fov));
-    }
-    if (settings.shake !== undefined) {
-      this.cameraShakeScale = Math.max(0, Math.min(1.6, settings.shake));
-    }
-    if (settings.smoothness !== undefined) {
-      this.cameraSmoothScale = Math.max(0.45, Math.min(1.8, settings.smoothness));
-    }
+    const clamped = clampCameraSettings(settings);
+    if (clamped.fov !== undefined) this.cameraFovBase = clamped.fov;
+    if (clamped.shake !== undefined) this.cameraShakeScale = clamped.shake;
+    if (clamped.smoothness !== undefined) this.cameraSmoothScale = clamped.smoothness;
   }
 
   public setKeyBindings(bindings: KeyBindings): void {
@@ -2268,7 +1781,25 @@ export class DesertRaceEngine {
       outerRadius: rb.outerRadius,
       islandRadius: rb.islandRadius,
     }));
-    return { mainLoop, shortcutPath, roundabouts, routeVariantLabel: this.track.variant.label };
+    const elevationProfile: number[] = [];
+    const sampleStep = Math.max(1, Math.floor(this.track.samples.length / 28));
+    for (let i = 0; i < this.track.samples.length; i += sampleStep) {
+      const s = this.track.samples[i];
+      // Derive natural track elevation silhouette from sample coords + road slope
+      const h =
+        Math.sin(s.x * 0.018) * 1.4 +
+        Math.cos(s.z * 0.022) * 1.1 +
+        Math.sin((s.x + s.z) * 0.011) * 0.9;
+      elevationProfile.push(h);
+    }
+    return {
+      mainLoop,
+      shortcutPath,
+      roundabouts,
+      routeVariantLabel: this.track.variant.label,
+      totalLengthKm: Number((this.track.totalLength / 1000).toFixed(2)),
+      elevationProfile,
+    };
   }
 
   private resetState(phase: GamePhase): void {
@@ -2390,11 +1921,7 @@ export class DesertRaceEngine {
     this.fogCamera.updateProjectionMatrix();
     this.fogRT.setSize(hw, hh);
     this.renderer.setSize(w, h);
-    this.composer?.setSize(w, h);
-    this.bloomPass?.setSize(hw, hh);
-    if (this.colorGradePass) {
-      (this.colorGradePass.uniforms.uResolution.value as THREE.Vector2).set(w, h);
-    }
+    this.postFx?.setSize(w, h);
   }
 
   private handlePointerDown = (e: PointerEvent): void => {
@@ -3231,20 +2758,33 @@ export class DesertRaceEngine {
       }
     }
 
+    const totalDist = Math.max(1, this.track.totalLength * this.state.totalLaps);
+    const estSpeed = Math.max(18, Math.abs(p.speed) * 0.55 + 22);
     if (this._leaderboardScratch.length !== this.state.racers.length) {
-      this._leaderboardScratch = this.state.racers.map((r) => ({
-        id: r.id,
-        tag: r.isPlayer ? 'YOU' : RACER_NUMBER_TAGS[r.id] ?? `#${r.name.slice(0, 3).toUpperCase()}`,
-        position: r.position,
-        isPlayer: r.isPlayer,
-        eliminated: r.eliminated,
-      }));
+      this._leaderboardScratch = this.state.racers.map((r) => {
+        const prof = RACER_PROFILES[r.id] ?? { number: '#99', name: r.name.toUpperCase() };
+        const gapSec = ((r.progress - p.progress) * totalDist) / estSpeed;
+        return {
+          id: r.id,
+          tag: r.isPlayer ? 'YOU' : prof.number,
+          number: prof.number,
+          driverName: prof.name,
+          gapSec,
+          position: r.position,
+          isPlayer: r.isPlayer,
+          eliminated: r.eliminated,
+        };
+      });
     } else {
       for (let i = 0; i < this.state.racers.length; i++) {
         const r = this.state.racers[i];
+        const prof = RACER_PROFILES[r.id] ?? { number: '#99', name: r.name.toUpperCase() };
         const entry = this._leaderboardScratch[i];
         entry.id = r.id;
-        entry.tag = r.isPlayer ? 'YOU' : RACER_NUMBER_TAGS[r.id] ?? `#${r.name.slice(0, 3).toUpperCase()}`;
+        entry.tag = r.isPlayer ? 'YOU' : prof.number;
+        entry.number = prof.number;
+        entry.driverName = prof.name;
+        entry.gapSec = ((r.progress - p.progress) * totalDist) / estSpeed;
         entry.position = r.position;
         entry.isPlayer = r.isPlayer;
         entry.eliminated = r.eliminated;
@@ -4010,16 +3550,21 @@ export class DesertRaceEngine {
       this.lodManager.update(this.camera.position);
     }
 
-    // Update subtle edge-only motion blur & film grain grading uniforms
-    if (this.motionBlurPass) {
-      const p = getPlayerRacer(this.state);
-      const speedNorm = this.state.phase === 'playing' ? Math.max(0, (Math.abs(p.speed) - 18) / 42) : 0;
-      const targetBlur = Math.min(1.0, speedNorm * 0.72 + (p.isBoosting ? 0.34 : 0) + this.shakeTrauma * 0.25);
-      this.motionBlurPass.uniforms.uBlurAmount.value +=
-        (targetBlur - this.motionBlurPass.uniforms.uBlurAmount.value) * (1 - Math.exp(-8 * dt));
-    }
-    if (this.colorGradePass) {
-      this.colorGradePass.uniforms.uTime.value = timeSec;
+    this.quarksVfx.update(dt);
+    this.devTools?.update();
+    const pListener = getPlayerRacer(this.state);
+    const fwd = forwardFromYaw(pListener.yaw);
+    this.sound.updateSpatialListener(pListener.x, 1.5, pListener.z, fwd.fx, fwd.fz);
+
+    // Auto quality tier adjustment with hysteresis
+    const nextTier = this.qualityController.update(
+      dt,
+      this.perfMonitor.getMetrics().frameTimeMs,
+      this.qualityPref,
+      this.isSoftwareGl,
+    );
+    if (nextTier) {
+      this.applyResolvedQuality(nextTier);
     }
 
     this.hudTimer += dt;
@@ -4055,7 +3600,6 @@ export class DesertRaceEngine {
 
   private renderFogHalfRes(): boolean {
     if (!this.sandFogGroup.visible) {
-      if (this.fogCompositePass) this.fogCompositePass.uniforms.uFogEnabled.value = 0.0;
       return false;
     }
     this.fogCamera.copy(this.camera);
@@ -4082,7 +3626,6 @@ export class DesertRaceEngine {
     this.renderer.setRenderTarget(prevTarget);
     this.renderer.setClearColor(this._fxColor, prevClearAlpha);
     this.renderer.autoClear = prevAutoClear;
-    if (this.fogCompositePass) this.fogCompositePass.uniforms.uFogEnabled.value = 1.0;
     return true;
   }
 
@@ -4099,10 +3642,16 @@ export class DesertRaceEngine {
       this.shadowUpdateCount++;
     }
 
-    if (this.composer && !this.isSoftwareGl) {
-      this.composer.render();
+    if (this.postFx && !this.isSoftwareGl) {
+      this.postFx.render();
       this.lastMainCalls = this.renderer.info.render.calls;
       this.lastMainTris = this.renderer.info.render.triangles;
+      if (hasFog) {
+        const prevAutoClear = this.renderer.autoClear;
+        this.renderer.autoClear = false;
+        this.renderer.render(this.fogOverlayScene, this.fogOverlayCam);
+        this.renderer.autoClear = prevAutoClear;
+      }
     } else {
       this.renderer.render(this.scene, this.camera);
       this.lastMainCalls = this.renderer.info.render.calls;
@@ -4135,9 +3684,11 @@ export class DesertRaceEngine {
     disposeObject3DTree(this.fogOverlayScene, this.protectedTextures, protectedMats);
     this.fogRT.dispose();
     sharedMaterialPool.disposeAll();
+    this.quarksVfx.dispose();
+    this.devTools?.dispose();
     this.sound.dispose();
     this.textures.disposeAll();
-    this.composer?.dispose();
+    this.postFx?.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);

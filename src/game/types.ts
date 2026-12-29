@@ -175,6 +175,8 @@ export interface KeyBindings {
   restart: string;
 }
 
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'auto';
+
 export interface UiSettings {
   showPerfOverlay: boolean;
   showMinimap: boolean;
@@ -184,6 +186,7 @@ export interface UiSettings {
   cameraShake: number;      // 0..1.5
   cameraSmoothness: number; // 0.5..1.6
   showTelemetryBar: boolean;
+  graphicsQuality?: GraphicsQuality;
 }
 
 export interface LocalPreferences {
