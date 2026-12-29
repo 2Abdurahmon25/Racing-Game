@@ -108,7 +108,8 @@ const BIOME_FILTERS: Array<{ id: MapBiomeGroup | 'all'; label: string }> = [
   { id: 'urban', label: 'Indust.' },
 ];
 
-const V4_CHANGES = [
+const V45_CHANGES = [
+  'v4.5 Jolt Physics WASM Adapter: Added an opt-in Jolt Physics WebAssembly rigid-body backend (Settings → Camera & HUD → Physics Engine) with lazy ?url WASM loading, static cylinder colliders, kinematic vehicle sync, explicit Jolt.destroy() teardown in resourceManager.ts, and graceful fallback to the default Pacejka drift solver.',
   'v4 Engine Modernization: Upgraded rendering pipeline with pmndrs/postprocessing (Bloom, Vignette, SMAA, ACES tone mapping), adaptive Low/Med/High/Auto quality presets, FastNoiseLite terrain sampling, three-mesh-bvh spatial acceleration, Meshopt loader support, Howler spatial audio, and modular engine subsystems.',
   'v3.7 Complete UI Redesign (1-to-1): Overhauled the Title Screen command deck with live Track Preview SVG & elevation sparkline, Race HUD with full 6-car live vertical leaderboard, millisecond timer & sector bar, curved 32-LED RPM bar & Nitro // N2O gauge, and Victory Results screen with metallic gold banner, XP progress bar, and sleek action controls.',
   'v3.6.3 Motorsport Telemetry & Minimap: Borderless floating circuit minimap with directional orange YOU arrow, cyan/gold AI dots, N compass rose, and live gap deltas.',
@@ -403,7 +404,7 @@ export function TitleScreen({
               className="pointer-events-auto flex cursor-pointer items-center gap-1 rounded-md border border-orange-400/50 bg-orange-500/20 px-2.5 py-1 font-display text-[11px] font-extrabold tracking-[0.14em] text-orange-300 uppercase backdrop-blur-md transition hover:border-orange-300 hover:bg-orange-500/30"
             >
               <Sparkles className="h-3 w-3" />
-              <span>V4</span>
+              <span>V4.5</span>
             </button>
           </div>
           <p className="hud-shadow mt-1.5 flex items-center gap-1.5 truncate text-[11px] font-semibold tracking-[0.12em] text-slate-200/95 uppercase sm:text-xs">
@@ -877,12 +878,12 @@ export function TitleScreen({
         </p>
       </div>
 
-      {/* v4 Changelog Modal */}
+      {/* v4.5 Changelog Modal */}
       {showChangelog && (
         <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
           <div
             role="dialog"
-            aria-label="Salmon Drift v4 Changes"
+            aria-label="Salmon Drift v4.5 Changes"
             className="glass-panel-strong animate-glass-in flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-hidden rounded-2xl p-5 sm:p-6"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -891,7 +892,7 @@ export function TitleScreen({
                   Release Notes
                 </span>
                 <h2 className="font-display mt-0.5 text-2xl font-bold text-white">
-                  Salmon Drift v4
+                  Salmon Drift v4.5
                 </h2>
               </div>
               <button
@@ -905,7 +906,7 @@ export function TitleScreen({
               </button>
             </div>
             <ul className="glass-scroll space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed text-slate-200 sm:text-sm">
-              {V4_CHANGES.map((item, idx) => {
+              {V45_CHANGES.map((item, idx) => {
                 const [lead, ...rest] = item.split(':');
                 return (
                   <li key={idx} className="rounded-xl border border-white/8 bg-white/4 px-3.5 py-2.5">

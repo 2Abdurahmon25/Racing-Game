@@ -176,6 +176,7 @@ export interface KeyBindings {
 }
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'auto';
+export type PhysicsBackendMode = 'standard' | 'jolt-wasm';
 
 export interface UiSettings {
   showPerfOverlay: boolean;
@@ -187,6 +188,7 @@ export interface UiSettings {
   cameraSmoothness: number; // 0.5..1.6
   showTelemetryBar: boolean;
   graphicsQuality?: GraphicsQuality;
+  physicsBackend?: PhysicsBackendMode;
 }
 
 export interface LocalPreferences {

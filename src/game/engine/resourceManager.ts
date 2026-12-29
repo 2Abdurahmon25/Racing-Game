@@ -13,6 +13,19 @@ export function createOptimizedGltfLoader(): GLTFLoader {
   return loader;
 }
 
+/**
+ * Safely disposes native/WASM subsystems (e.g., JoltPhysicsBackend) so
+ * heap allocations are reclaimed alongside Three.js scene resources.
+ */
+export function disposePhysicsResource(resource: { dispose: () => void } | null | undefined): void {
+  if (!resource) return;
+  try {
+    resource.dispose();
+  } catch {
+    // Ignore teardown errors during shutdown
+  }
+}
+
 const TEXTURE_KEYS = [
   'map',
   'normalMap',

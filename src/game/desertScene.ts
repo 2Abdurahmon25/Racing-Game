@@ -54,7 +54,17 @@ import {
 } from './modes/modeManager';
 import { PerfMonitor } from './engine/perfMonitor';
 import { ReplayRacerPose, ReplayRecorder } from './engine/replaySystem';
-import { collectProtectedTextures, disposeObject3DTree } from './engine/resourceManager';
+import {
+  collectProtectedTextures,
+  disposeObject3DTree,
+  disposePhysicsResource,
+} from './engine/resourceManager';
+import { createPhysicsBackend } from './physics/joltBackend';
+import type {
+  PhysicsBackend,
+  PhysicsBackendDiagnostics,
+  PhysicsBackendKind,
+} from './physics/physicsBackend';
 import { mulberry32 } from './engine/rng';
 import { deduplicateTreeMaterials, sharedMaterialPool } from './engine/materialPool';
 import {
@@ -294,6 +304,8 @@ export class DesertRaceEngine {
   private qualityController: AutoQualityController;
   private quarksVfx: QuarksVfxBridge;
   private devTools: DevToolsHandle | null = null;
+  private physicsBackend: PhysicsBackend = createPhysicsBackend('standard');
+  private physicsBackendKind: PhysicsBackendKind = 'standard';
   private fogDensityScale = 1.0;
   private fogCamera: THREE.PerspectiveCamera;
   private fogRT: THREE.WebGLRenderTarget;
@@ -1006,6 +1018,7 @@ export class DesertRaceEngine {
 
     (this.apronMesh.material as THREE.MeshStandardMaterial).color.setHex(cfg.apronColor);
     this.apronMesh.position.set(cfg.center.x, -2.6, cfg.center.z);
+    this.physicsBackend.loadTrackColliders(this.track.solidColliders, 0);
 
     this.blockadeMeshes = buildTrackAndRiverWorld(
       this.track,
@@ -1167,6 +1180,35 @@ export class DesertRaceEngine {
     this.qualityPref = quality;
     const resolved = this.qualityController.setPreference(quality, this.isSoftwareGl);
     this.applyResolvedQuality(resolved);
+  }
+
+  public async setPhysicsBackend(kind: PhysicsBackendKind): Promise<void> {
+    if (this.disposed || kind === this.physicsBackendKind) return;
+    this.physicsBackendKind = kind;
+    const prev = this.physicsBackend;
+    const next = createPhysicsBackend(kind);
+    this.physicsBackend = next;
+    disposePhysicsResource(prev);
+    const ok = await next.init();
+    if (this.disposed || this.physicsBackend !== next) {
+      disposePhysicsResource(next);
+      return;
+    }
+    if (!ok) {
+      // Fall back gracefully to standard drift physics if WASM cannot initialize
+      disposePhysicsResource(next);
+      this.physicsBackendKind = 'standard';
+      const fallback = createPhysicsBackend('standard');
+      void fallback.init();
+      fallback.loadTrackColliders(this.track.solidColliders, 0);
+      this.physicsBackend = fallback;
+      return;
+    }
+    next.loadTrackColliders(this.track.solidColliders, 0);
+  }
+
+  public getPhysicsDiagnostics(): PhysicsBackendDiagnostics {
+    return this.physicsBackend.getDiagnostics();
   }
 
   private applyResolvedQuality(tier: ResolvedQualityTier): void {
@@ -3552,6 +3594,21 @@ export class DesertRaceEngine {
 
     this.quarksVfx.update(dt);
     this.devTools?.update();
+    if (this.physicsBackendKind === 'jolt-wasm' && this.physicsBackend.isReady()) {
+      for (const r of this.state.racers) {
+        const rf = forwardFromYaw(r.yaw);
+        this.physicsBackend.syncVehicleBody({
+          id: r.id,
+          x: r.x,
+          y: 0,
+          z: r.z,
+          yaw: r.yaw,
+          vx: rf.fx * r.speed,
+          vz: rf.fz * r.speed,
+        });
+      }
+      this.physicsBackend.step(dt);
+    }
     const pListener = getPlayerRacer(this.state);
     const fwd = forwardFromYaw(pListener.yaw);
     this.sound.updateSpatialListener(pListener.x, 1.5, pListener.z, fwd.fx, fwd.fz);
@@ -3686,6 +3743,7 @@ export class DesertRaceEngine {
     sharedMaterialPool.disposeAll();
     this.quarksVfx.dispose();
     this.devTools?.dispose();
+    disposePhysicsResource(this.physicsBackend);
     this.sound.dispose();
     this.textures.disposeAll();
     this.postFx?.dispose();
