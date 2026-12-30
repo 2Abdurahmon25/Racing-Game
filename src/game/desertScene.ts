@@ -124,6 +124,7 @@ import {
 import {
   AutoQualityController,
   createPostProcessingPipeline,
+  getTierPixelRatio,
   PostFxHandle,
   ResolvedQualityTier,
 } from './engine/postProcessing';
@@ -302,6 +303,7 @@ export class DesertRaceEngine {
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
   private postFx: PostFxHandle | null = null;
+  private perfOverlayVisible = false;
   private qualityPref: GraphicsQuality = 'auto';
   private qualityController: AutoQualityController;
   private devTools: DevToolsHandle | null = null;
@@ -571,7 +573,9 @@ export class DesertRaceEngine {
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(
+      getTierPixelRatio(this.qualityController.getTier(), this.isSoftwareGl),
+    );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
@@ -607,11 +611,11 @@ export class DesertRaceEngine {
     disposeObject3DTree(envScene);
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.35, 1150);
+    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.35, 2200);
     this.camera.layers.disable(FOG_LAYER);
 
     // Half-resolution volumetric fog render target & overlay composite (Technique #4)
-    this.fogCamera = new THREE.PerspectiveCamera(58, w / h, 0.35, 1150);
+    this.fogCamera = new THREE.PerspectiveCamera(58, w / h, 0.35, 2200);
     this.fogCamera.layers.set(FOG_LAYER);
     const hw = Math.max(1, Math.floor(w * 0.5));
     const hh = Math.max(1, Math.floor(h * 0.5));
@@ -889,6 +893,7 @@ export class DesertRaceEngine {
         this.camera,
         this.qualityController.getTier(),
       );
+      this.applyResolvedQuality(this.qualityController.getTier());
     }
 
     if (import.meta.env.DEV) {
@@ -1232,25 +1237,33 @@ export class DesertRaceEngine {
     return this.physicsBackend.getDiagnostics();
   }
 
+  public setPerfOverlayVisible(visible: boolean): void {
+    this.perfOverlayVisible = visible;
+  }
+
   private applyResolvedQuality(tier: ResolvedQualityTier): void {
+    const dpr = getTierPixelRatio(tier, this.isSoftwareGl);
+    this.renderer.setPixelRatio(dpr);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.renderer.setSize(w, h);
+    this.postFx?.setSize(w, h);
+
     if (tier === 'high') {
-      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-      this.sunLight.castShadow = !this.isSoftwareGl;
-      if (this.sunLight.shadow.mapSize.x !== 2048) {
-        this.sunLight.shadow.mapSize.set(2048, 2048);
-        this.sunLight.shadow.map?.dispose();
-        this.sunLight.shadow.map = null;
-      }
-    } else if (tier === 'medium') {
-      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
       this.sunLight.castShadow = !this.isSoftwareGl;
       if (this.sunLight.shadow.mapSize.x !== 1024) {
         this.sunLight.shadow.mapSize.set(1024, 1024);
         this.sunLight.shadow.map?.dispose();
         this.sunLight.shadow.map = null;
       }
+    } else if (tier === 'medium') {
+      this.sunLight.castShadow = !this.isSoftwareGl;
+      if (this.sunLight.shadow.mapSize.x !== 512) {
+        this.sunLight.shadow.mapSize.set(512, 512);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
     } else {
-      this.renderer.setPixelRatio(1);
       this.sunLight.castShadow = false;
       if (this.sunLight.shadow.map) {
         this.sunLight.shadow.map.dispose();
@@ -1258,6 +1271,7 @@ export class DesertRaceEngine {
       }
     }
     this.postFx?.setQuality(tier);
+    this.sandFogGroup.visible = this.state.phase !== 'garage' && tier !== 'low';
     this.worldGroup.traverse((obj) => {
       if (obj.name === 'river-reflector') {
         obj.visible = tier === 'high';
@@ -1274,7 +1288,7 @@ export class DesertRaceEngine {
     this.apronMesh.visible = !inGarage;
     this.skyMesh.visible = !inGarage;
     this.desertLightGroup.visible = !inGarage;
-    this.sandFogGroup.visible = !inGarage;
+    this.sandFogGroup.visible = !inGarage && this.qualityController.getTier() !== 'low';
     this.shadowDirty = true;
 
     for (const r of this.state.racers) {
@@ -3857,7 +3871,7 @@ export class DesertRaceEngine {
     this.renderNow();
 
     this.perfStatsFrame++;
-    if (this.perfStatsFrame % 12 === 1) {
+    if (this.perfOverlayVisible && this.perfStatsFrame % 24 === 1) {
       const mem = estimateSceneStats(this.scene);
       const lod = this.lodManager.getSummary();
       this.cachedPerfStats = {

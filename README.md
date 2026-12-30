@@ -1,4 +1,4 @@
-# Salmon Drift — v5.5
+# Salmon Drift — v5.6
 
 A browser-based 3D drift-racing game built with **React 19 + TypeScript + Vite + Three.js (r188)**.
 Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds and continuous **3D stunt sections**) with **26 customizable cars** (including the flagship **HYPERION ULTRA-X**), **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and **Jolt Physics WebAssembly** as the primary physics backend (with automatic fallback to `StandardPhysicsBackend`).
@@ -20,7 +20,13 @@ The production build uses relative asset URLs (`base: './'`) so it deploys clean
 
 ---
 
-## Release Highlights (v3.5 – v5.5)
+## Release Highlights (v3.5 – v5.6)
+
+### v5.6 — GPU Fill-Rate Optimization, Real Quality Tier Scaling & Sky Clipping Fix
+- **Real Per-Tier DPR & Composer Scaling (`src/game/engine/postProcessing.ts`, `desertScene.ts`)**: Added `getTierPixelRatio()` (`low: 1.0`, `medium: 1.25`, `high: Math.min(devicePixelRatio, 2)`) and resized both the WebGL renderer and `EffectComposer` whenever quality tier changes.
+- **Tiered Post-Processing Passes (`src/game/engine/postProcessing.ts`)**: Split `EffectPass` into `highPass` (SpeedOptics + Bloom + Vignette + SMAA + ACES Filmic) and `mediumPass` (lighter Bloom + Vignette + ACES Filmic, no SMAA or DoF); `low` tier now bypasses the HalfFloat composer completely and renders directly to the backbuffer with native `ACESFilmicToneMapping`.
+- **Shadow Map & Fog-Sheet Tiering (`src/game/desertScene.ts`)**: Scaled directional shadows per tier (`high: 1024`, `medium: 512`, `low: off`) and disabled the extra half-resolution `sandFogGroup` render + composite pass on `low` tier.
+- **Perf Overlay & Sky Dome Far Plane (`src/game/desertScene.ts`, `src/App.tsx`)**: Gated full `estimateSceneStats(this.scene)` traversals behind `F3` perf overlay visibility (every 24 frames), and raised both `camera` and `fogCamera` far planes from `1150` to `2200` so the radius-`1400` sky dome is never frustum-clipped.
 
 ### v5.5 — Continuous Stunts, Jolt Primary Solver, AI Fixes & Rendering Upgrade
 - **Continuous Stunt Geometry & Single-Source Collisions (`src/game/stunts.ts`, `src/game/stuntBuilder.ts`)**: Fixed the loop-de-loop C0/C1 entry/exit discontinuity by anchoring entry, circle, and exit to a unified reference frame with smoothstep helix offset and finite-difference ramp tangents/normals. Shared cross-section helpers keep half-pipe decks and Jolt triangle colliders in exact parity (`pipeDepth`), offset guardrails onto the lip, skip pylons on loops/inverted frames, and emit indexed smooth-normal decks.

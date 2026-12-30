@@ -85,6 +85,14 @@ export class SpeedOpticsEffect extends Effect {
   }
 }
 
+export function getTierPixelRatio(tier: ResolvedQualityTier, isSoftwareGl = false): number {
+  if (isSoftwareGl) return 1;
+  const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  if (tier === 'high') return Math.min(nativeDpr, 2);
+  if (tier === 'medium') return Math.min(nativeDpr, 1.25);
+  return 1;
+}
+
 export interface PostFxHandle {
   composer: EffectComposer;
   bloomEffect: BloomEffect;
@@ -99,9 +107,10 @@ export interface PostFxHandle {
 }
 
 /**
- * Merged pmndrs/postprocessing pipeline using HalfFloatType buffers,
- * fullscreen triangle EffectPass, SpeedOpticsEffect (radial blur + heat haze + DoF),
- * BloomEffect, SMAAEffect, VignetteEffect, and ACES_FILMIC ToneMappingEffect.
+ * Tiered pmndrs/postprocessing pipeline:
+ * - high: HalfFloatType composer with SpeedOptics + mipmap Bloom + Vignette + SMAA + ACES Filmic
+ * - medium: HalfFloatType composer with lighter Bloom + Vignette + ACES Filmic (SMAA & DoF off)
+ * - low: bypasses the HalfFloat composer entirely and renders directly to the backbuffer
  */
 export function createPostProcessingPipeline(
   renderer: THREE.WebGLRenderer,
@@ -134,7 +143,7 @@ export function createPostProcessingPipeline(
     mode: ToneMappingMode.ACES_FILMIC,
   });
 
-  const effectPass = new EffectPass(
+  const highPass = new EffectPass(
     camera,
     speedOpticsEffect,
     bloomEffect,
@@ -142,22 +151,40 @@ export function createPostProcessingPipeline(
     smaaEffect,
     toneMappingEffect,
   );
-  composer.addPass(effectPass);
+  const mediumPass = new EffectPass(
+    camera,
+    bloomEffect,
+    vignetteEffect,
+    toneMappingEffect,
+  );
+  composer.addPass(highPass);
+  composer.addPass(mediumPass);
 
   let currentTier: ResolvedQualityTier = initialTier;
 
   const setQuality = (tier: ResolvedQualityTier): void => {
     currentTier = tier;
     if (tier === 'high') {
+      highPass.enabled = true;
+      mediumPass.enabled = false;
       bloomEffect.intensity = 0.42;
       vignetteEffect.darkness = 0.34;
+      renderer.toneMapping = THREE.NoToneMapping;
     } else if (tier === 'medium') {
-      bloomEffect.intensity = 0.24;
+      highPass.enabled = false;
+      mediumPass.enabled = true;
+      bloomEffect.intensity = 0.22;
       vignetteEffect.darkness = 0.26;
-    } else {
-      bloomEffect.intensity = 0.0;
-      vignetteEffect.darkness = 0.16;
       speedOpticsEffect.setParams(0, 0, 0, 0);
+      renderer.toneMapping = THREE.NoToneMapping;
+    } else {
+      // Bypass all fullscreen post-processing passes & HalfFloat bandwidth on low tier
+      highPass.enabled = false;
+      mediumPass.enabled = false;
+      bloomEffect.intensity = 0.0;
+      vignetteEffect.darkness = 0.0;
+      speedOpticsEffect.setParams(0, 0, 0, 0);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
     }
   };
 
@@ -173,22 +200,20 @@ export function createPostProcessingPipeline(
       bloomEffect.intensity = Math.max(0, Math.min(2, intensity));
     },
     setSpeedOptics: (radialBlur: number, heatHaze: number, dofStrength: number, timeSec: number) => {
-      if (currentTier === 'low') {
+      if (currentTier !== 'high') {
         speedOpticsEffect.setParams(0, 0, 0, timeSec);
         return;
       }
-      const scale = currentTier === 'high' ? 1.0 : 0.55;
-      speedOpticsEffect.setParams(
-        radialBlur * scale,
-        heatHaze * scale,
-        dofStrength * scale,
-        timeSec,
-      );
+      speedOpticsEffect.setParams(radialBlur, heatHaze, dofStrength, timeSec);
     },
     setSize: (width: number, height: number) => {
       composer.setSize(Math.max(1, width), Math.max(1, height));
     },
     render: () => {
+      if (currentTier === 'low') {
+        renderer.render(scene, camera);
+        return;
+      }
       composer.render();
     },
     dispose: () => {
