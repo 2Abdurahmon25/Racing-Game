@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   BlendFunction,
   BloomEffect,
+  Effect,
   EffectComposer,
   EffectPass,
   RenderPass,
@@ -14,12 +15,84 @@ import { GraphicsQuality } from '../types';
 
 export type ResolvedQualityTier = 'low' | 'medium' | 'high';
 
+const SPEED_OPTICS_FRAGMENT = /* glsl */ `
+uniform float uRadialBlur;
+uniform float uHeatHaze;
+uniform float uDofStrength;
+uniform float uTime;
+
+void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+  vec2 centered = uv - vec2(0.5);
+  float dist = length(centered);
+
+  // Subtle heat haze UV distortion strongest near lower-mid asphalt horizon
+  vec2 hazeUv = uv;
+  if (uHeatHaze > 0.001) {
+    float horizonBand = smoothstep(0.05, 0.45, uv.y) * smoothstep(0.95, 0.42, uv.y);
+    float wave = sin(uv.y * 42.0 - uTime * 7.5 + sin(uv.x * 16.0 + uTime * 3.1)) * 0.0014 * uHeatHaze * horizonBand;
+    hazeUv.x = clamp(uv.x + wave, 0.001, 0.999);
+    hazeUv.y = clamp(uv.y + wave * 0.45, 0.001, 0.999);
+  }
+
+  vec4 col = texture2D(inputBuffer, hazeUv);
+
+  // Radial speed blur during nitro / high velocity
+  if (uRadialBlur > 0.001) {
+    float edgeMask = smoothstep(0.18, 0.72, dist);
+    vec2 dir = centered * (uRadialBlur * 0.018 * edgeMask);
+    vec4 acc = col * 0.40;
+    acc += texture2D(inputBuffer, clamp(hazeUv - dir * 0.35, 0.001, 0.999)) * 0.22;
+    acc += texture2D(inputBuffer, clamp(hazeUv - dir * 0.70, 0.001, 0.999)) * 0.20;
+    acc += texture2D(inputBuffer, clamp(hazeUv - dir * 1.05, 0.001, 0.999)) * 0.18;
+    col = mix(col, acc, 0.78);
+  }
+
+  // Lightweight horizon depth-of-field soften
+  if (uDofStrength > 0.001) {
+    float blurBand = smoothstep(0.32, 0.96, uv.y) * uDofStrength * 0.0018;
+    if (blurBand > 0.0001) {
+      vec4 dofAcc = col * 0.50;
+      dofAcc += texture2D(inputBuffer, clamp(hazeUv + vec2(blurBand, 0.0), 0.001, 0.999)) * 0.125;
+      dofAcc += texture2D(inputBuffer, clamp(hazeUv - vec2(blurBand, 0.0), 0.001, 0.999)) * 0.125;
+      dofAcc += texture2D(inputBuffer, clamp(hazeUv + vec2(0.0, blurBand), 0.001, 0.999)) * 0.125;
+      dofAcc += texture2D(inputBuffer, clamp(hazeUv - vec2(0.0, blurBand), 0.001, 0.999)) * 0.125;
+      col = mix(col, dofAcc, 0.6);
+    }
+  }
+
+  outputColor = col;
+}
+`;
+
+export class SpeedOpticsEffect extends Effect {
+  constructor() {
+    super('SpeedOpticsEffect', SPEED_OPTICS_FRAGMENT, {
+      blendFunction: BlendFunction.NORMAL,
+      uniforms: new Map<string, THREE.Uniform<number>>([
+        ['uRadialBlur', new THREE.Uniform(0)],
+        ['uHeatHaze', new THREE.Uniform(0)],
+        ['uDofStrength', new THREE.Uniform(0.22)],
+        ['uTime', new THREE.Uniform(0)],
+      ]),
+    });
+  }
+
+  public setParams(radialBlur: number, heatHaze: number, dofStrength: number, timeSec: number): void {
+    (this.uniforms.get('uRadialBlur') as THREE.Uniform<number>).value = Math.max(0, Math.min(1.5, radialBlur));
+    (this.uniforms.get('uHeatHaze') as THREE.Uniform<number>).value = Math.max(0, Math.min(1.5, heatHaze));
+    (this.uniforms.get('uDofStrength') as THREE.Uniform<number>).value = Math.max(0, Math.min(1, dofStrength));
+    (this.uniforms.get('uTime') as THREE.Uniform<number>).value = timeSec;
+  }
+}
+
 export interface PostFxHandle {
   composer: EffectComposer;
   bloomEffect: BloomEffect;
   vignetteEffect: VignetteEffect;
+  speedOpticsEffect: SpeedOpticsEffect;
   setQuality: (tier: ResolvedQualityTier) => void;
   setBloomIntensity: (intensity: number) => void;
+  setSpeedOptics: (radialBlur: number, heatHaze: number, dofStrength: number, timeSec: number) => void;
   setSize: (width: number, height: number) => void;
   render: () => void;
   dispose: () => void;
@@ -27,8 +100,8 @@ export interface PostFxHandle {
 
 /**
  * Merged pmndrs/postprocessing pipeline using HalfFloatType buffers,
- * fullscreen triangle EffectPass, BloomEffect, SMAAEffect, VignetteEffect,
- * and ACES_FILMIC ToneMappingEffect.
+ * fullscreen triangle EffectPass, SpeedOpticsEffect (radial blur + heat haze + DoF),
+ * BloomEffect, SMAAEffect, VignetteEffect, and ACES_FILMIC ToneMappingEffect.
  */
 export function createPostProcessingPipeline(
   renderer: THREE.WebGLRenderer,
@@ -42,6 +115,8 @@ export function createPostProcessingPipeline(
 
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
+
+  const speedOpticsEffect = new SpeedOpticsEffect();
 
   const bloomEffect = new BloomEffect({
     blendFunction: BlendFunction.ADD,
@@ -61,6 +136,7 @@ export function createPostProcessingPipeline(
 
   const effectPass = new EffectPass(
     camera,
+    speedOpticsEffect,
     bloomEffect,
     vignetteEffect,
     smaaEffect,
@@ -68,7 +144,10 @@ export function createPostProcessingPipeline(
   );
   composer.addPass(effectPass);
 
+  let currentTier: ResolvedQualityTier = initialTier;
+
   const setQuality = (tier: ResolvedQualityTier): void => {
+    currentTier = tier;
     if (tier === 'high') {
       bloomEffect.intensity = 0.42;
       vignetteEffect.darkness = 0.34;
@@ -78,6 +157,7 @@ export function createPostProcessingPipeline(
     } else {
       bloomEffect.intensity = 0.0;
       vignetteEffect.darkness = 0.16;
+      speedOpticsEffect.setParams(0, 0, 0, 0);
     }
   };
 
@@ -87,9 +167,23 @@ export function createPostProcessingPipeline(
     composer,
     bloomEffect,
     vignetteEffect,
+    speedOpticsEffect,
     setQuality,
     setBloomIntensity: (intensity: number) => {
       bloomEffect.intensity = Math.max(0, Math.min(2, intensity));
+    },
+    setSpeedOptics: (radialBlur: number, heatHaze: number, dofStrength: number, timeSec: number) => {
+      if (currentTier === 'low') {
+        speedOpticsEffect.setParams(0, 0, 0, timeSec);
+        return;
+      }
+      const scale = currentTier === 'high' ? 1.0 : 0.55;
+      speedOpticsEffect.setParams(
+        radialBlur * scale,
+        heatHaze * scale,
+        dofStrength * scale,
+        timeSec,
+      );
     },
     setSize: (width: number, height: number) => {
       composer.setSize(Math.max(1, width), Math.max(1, height));

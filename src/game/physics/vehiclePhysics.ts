@@ -438,7 +438,7 @@ export interface SurfaceRelativePhysicsInput {
   surfaceNormal: { x: number; y: number; z: number };
   isGap: boolean;
   boostPadActive: boolean;
-  dt: number;
+  dt?: number;
 }
 
 export interface SurfaceRelativePhysicsResult {
@@ -455,21 +455,25 @@ export interface SurfaceRelativePhysicsResult {
  * Computes surface-relative artificial downforce, steep-bank/inversion grip scaling,
  * and low-speed gravity detachment along the active track surface normal (-up).
  *
- * - On flat or gentle slopes (<= 45°), gravity naturally holds the car down.
- * - On banked walls (75°–110°), corkscrews, loops, and 180° twisted ribbons,
- *   speed-scaled artificial local downforce keeps the car glued when fast, while
- *   dropping below the minimum threshold lets gravity pull it off naturally.
+ * `staysGlued` is derived directly from `netClampAccel > 0` so there is a single
+ * physical adhesion threshold rather than duplicated magic speed multipliers.
  */
 export function computeSurfaceRelativePhysics(
   input: SurfaceRelativePhysicsInput,
 ): SurfaceRelativePhysicsResult {
-  const { gravity, downforceStartAngleDeg, minLoopStickSpeed, invertedStickSpeed, wallRideGripMult, maxArtificialDownforce, boostPadMaxSpeedMult } =
-    TUNING.stunt;
+  const {
+    gravity,
+    downforceStartAngleDeg,
+    minLoopStickSpeed,
+    invertedStickSpeed,
+    wallRideGripMult,
+    maxArtificialDownforce,
+    boostPadMaxSpeedMult,
+  } = TUNING.stunt;
   const nLen = Math.hypot(input.surfaceNormal.x, input.surfaceNormal.y, input.surfaceNormal.z) || 1;
   const ny = Math.max(-1, Math.min(1, input.surfaceNormal.y / nLen));
   const tiltAngleDeg = (Math.acos(ny) * 180) / Math.PI;
 
-  // Component of world gravity (0, -g, 0) projected along surface normal (negative means pulling away)
   const gravityAlongUp = -gravity * ny;
   const speedAbs = Math.abs(input.speed);
   const effectiveMaxSpeedMult = input.boostPadActive ? boostPadMaxSpeedMult : 1.0;
@@ -500,18 +504,19 @@ export function computeSurfaceRelativePhysics(
 
   const isInverted = tiltAngleDeg >= 115;
   const requiredSpeed = isInverted ? invertedStickSpeed : minLoopStickSpeed;
-  const speedFactor = speedAbs / Math.max(1, requiredSpeed);
+  const boostFactor = input.boostPadActive ? 1.25 : 1.0;
+  const speedFactor = (speedAbs * boostFactor) / Math.max(1, requiredSpeed);
   const artificialDownforce = Math.min(
     maxArtificialDownforce,
-    speedFactor * speedFactor * (isInverted ? gravity * 1.45 : gravity * 1.15),
+    speedFactor * speedFactor * gravity,
   );
   const netClampAccel = artificialDownforce + gravity * ny;
-  const staysGlued = speedAbs >= requiredSpeed * 0.96 || (input.boostPadActive && speedAbs >= requiredSpeed * 0.72);
+  const staysGlued = netClampAccel > 0;
   const gripMult = staysGlued ? wallRideGripMult : 0.78;
 
   return {
     staysGlued,
-    normalAccel: staysGlued ? Math.max(0, netClampAccel) : -gravity,
+    normalAccel: staysGlued ? netClampAccel : -gravity,
     gravityAlongUp,
     gripMult,
     tiltAngleDeg,

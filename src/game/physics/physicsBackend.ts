@@ -46,6 +46,7 @@ export interface PhysicsBackend extends DisposablePhysicsResource {
   isReady(): boolean;
   init(): Promise<boolean>;
   loadTrackColliders(colliders: readonly SolidCollider[], groundY?: number): void;
+  loadStuntTriangles?(tris: Float32Array): void;
   syncVehicleBody(state: VehicleBodySync): void;
   step(dt: number): void;
   getBodyPosition(id: string): PhysicsBodyPose | null;
@@ -61,6 +62,7 @@ export class StandardPhysicsBackend implements PhysicsBackend {
   private ready = false;
   private disposed = false;
   private staticCount = 0;
+  private stuntTriCount = 0;
   private dynamicBodies = new Map<string, PhysicsBodyPose>();
   private lastStepMs = 0;
 
@@ -78,6 +80,12 @@ export class StandardPhysicsBackend implements PhysicsBackend {
     if (this.disposed) return;
     this.staticCount = colliders.length;
     this.dynamicBodies.clear();
+  }
+
+  public loadStuntTriangles(tris: Float32Array): void {
+    if (this.disposed) return;
+    this.stuntTriCount = Math.floor(tris.length / 9);
+    void this.stuntTriCount;
   }
 
   public syncVehicleBody(state: VehicleBodySync): void {

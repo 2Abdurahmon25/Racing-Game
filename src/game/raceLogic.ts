@@ -128,6 +128,12 @@ export interface RacerState {
   boostPadTimer?: number;
   boostPadCooldown?: number;
   airborneTimer?: number;
+  // v5.5 safe grounded respawn anchor
+  safeX?: number;
+  safeZ?: number;
+  safeYaw?: number;
+  safeS?: number;
+  safeTrackIndex?: number;
 }
 
 export interface StepEvents {
@@ -833,9 +839,15 @@ export function stepRace(
         r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
         r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
         const airAlign = 1 - Math.exp(-TUNING.stunt.airborneAlignRate * dt);
-        r.surfaceNormalX = (r.surfaceNormalX ?? 0) + (0 - (r.surfaceNormalX ?? 0)) * airAlign;
-        r.surfaceNormalY = (r.surfaceNormalY ?? 1) + (1 - (r.surfaceNormalY ?? 1)) * airAlign;
-        r.surfaceNormalZ = (r.surfaceNormalZ ?? 0) + (0 - (r.surfaceNormalZ ?? 0)) * airAlign;
+        const rn = rotateNormalTowardUp(
+          r.surfaceNormalX ?? 0,
+          r.surfaceNormalY ?? 1,
+          r.surfaceNormalZ ?? 0,
+          airAlign,
+        );
+        r.surfaceNormalX = rn.x;
+        r.surfaceNormalY = rn.y;
+        r.surfaceNormalZ = rn.z;
       } else if (surfPhys.staysGlued) {
         // Smoothly adhere to deck surface and align normal
         r.grounded = true;
@@ -844,21 +856,29 @@ export function stepRace(
         const yBlend = 1 - Math.exp(-16 * dt);
         r.y = (r.y ?? 0) + (activeStunt.y - (r.y ?? 0)) * yBlend;
         const nBlend = 1 - Math.exp(-TUNING.stunt.surfaceAlignRate * dt);
-        let nx = (r.surfaceNormalX ?? 0) + (activeStunt.nx - (r.surfaceNormalX ?? 0)) * nBlend;
-        let ny = (r.surfaceNormalY ?? 1) + (activeStunt.ny - (r.surfaceNormalY ?? 1)) * nBlend;
-        let nz = (r.surfaceNormalZ ?? 0) + (activeStunt.nz - (r.surfaceNormalZ ?? 0)) * nBlend;
-        const nLen = Math.hypot(nx, ny, nz) || 1;
-        r.surfaceNormalX = nx / nLen;
-        r.surfaceNormalY = ny / nLen;
-        r.surfaceNormalZ = nz / nLen;
+        const rn = slerpUnitVectors(
+          r.surfaceNormalX ?? 0,
+          r.surfaceNormalY ?? 1,
+          r.surfaceNormalZ ?? 0,
+          activeStunt.nx,
+          activeStunt.ny,
+          activeStunt.nz,
+          nBlend,
+        );
+        r.surfaceNormalX = rn.x;
+        r.surfaceNormalY = rn.y;
+        r.surfaceNormalZ = rn.z;
 
-        // Raised side guardrail containment so cars don't clip or fly off prematurely
+        // Smooth raised side guardrail containment so cars don't clip or hard-snap laterally
         const railLimit = Math.max(2.5, activeStunt.halfWidth - BUGGY_RADIUS * 0.85);
         if (Math.abs(activeStunt.lateral) > railLimit) {
           const sign = activeStunt.lateral >= 0 ? 1 : -1;
           const clampedLat = sign * railLimit;
-          r.x = activeStunt.x + activeStunt.rx * clampedLat;
-          r.z = activeStunt.z + activeStunt.rz * clampedLat;
+          const targetX = activeStunt.x + activeStunt.rx * clampedLat;
+          const targetZ = activeStunt.z + activeStunt.rz * clampedLat;
+          const railBlend = 1 - Math.exp(-22 * dt);
+          r.x += (targetX - r.x) * railBlend;
+          r.z += (targetZ - r.z) * railBlend;
           const vn = r.vx * activeStunt.rx + r.vz * activeStunt.rz;
           if (vn * sign > 0) {
             r.vx -= activeStunt.rx * vn * (1 + TUNING.stunt.guardrailRestitution * 0.45);
@@ -872,9 +892,15 @@ export function stepRace(
         r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
         r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
         const airAlign = 1 - Math.exp(-TUNING.stunt.airborneAlignRate * dt);
-        r.surfaceNormalX = (r.surfaceNormalX ?? 0) + (0 - (r.surfaceNormalX ?? 0)) * airAlign;
-        r.surfaceNormalY = (r.surfaceNormalY ?? 1) + (1 - (r.surfaceNormalY ?? 1)) * airAlign;
-        r.surfaceNormalZ = (r.surfaceNormalZ ?? 0) + (0 - (r.surfaceNormalZ ?? 0)) * airAlign;
+        const rn = rotateNormalTowardUp(
+          r.surfaceNormalX ?? 0,
+          r.surfaceNormalY ?? 1,
+          r.surfaceNormalZ ?? 0,
+          airAlign,
+        );
+        r.surfaceNormalX = rn.x;
+        r.surfaceNormalY = rn.y;
+        r.surfaceNormalZ = rn.z;
         if (r.y <= 0.01) {
           r.y = 0;
           r.vy = 0;
@@ -901,18 +927,20 @@ export function stepRace(
         r.airborneTimer = 0;
       }
       const nBlend = 1 - Math.exp(-10 * dt);
-      let nx = (r.surfaceNormalX ?? 0) + (0 - (r.surfaceNormalX ?? 0)) * nBlend;
-      let ny = (r.surfaceNormalY ?? 1) + (1 - (r.surfaceNormalY ?? 1)) * nBlend;
-      let nz = (r.surfaceNormalZ ?? 0) + (0 - (r.surfaceNormalZ ?? 0)) * nBlend;
-      const nLen = Math.hypot(nx, ny, nz) || 1;
-      r.surfaceNormalX = nx / nLen;
-      r.surfaceNormalY = ny / nLen;
-      r.surfaceNormalZ = nz / nLen;
+      const rn = rotateNormalTowardUp(
+        r.surfaceNormalX ?? 0,
+        r.surfaceNormalY ?? 1,
+        r.surfaceNormalZ ?? 0,
+        nBlend,
+      );
+      r.surfaceNormalX = rn.x;
+      r.surfaceNormalY = rn.y;
+      r.surfaceNormalZ = rn.z;
     }
 
-    // Water physics: smooth hydroplane drag & dramatic entry splash detection
+    // Water physics: gate on elevation so overhead loops/stunts above rivers stay dry
     r.wasInWater = r.inWater;
-    r.inWater = isInsideRiver(r.x, r.z, track);
+    r.inWater = (r.y ?? 0) < 1.8 && isInsideRiver(r.x, r.z, track);
     if (r.inWater && !r.isBoosting) {
       const resist = r.isPlayer ? computeEffectiveCarStats(spec, state.playerUpgrades).offroadPenaltyResist : spec.offroadPenaltyResist;
       const waterDrag = Math.exp(-(0.92 * (1 - resist * 0.4)) * dt);
@@ -1230,6 +1258,21 @@ export function stepRace(
       const isOffRoad = !r.onShortcut && !inRoundabout && Math.abs(nearPt.lateral) > track.roadHalfWidth + 1.5;
       r.offTrackTimer = isOffRoad && !r.finished ? (r.offTrackTimer ?? 0) + dt : 0;
 
+      // Record last safe non-inverted grounded anchor for instant one-button reset
+      if (
+        !r.onStuntKind &&
+        (r.grounded ?? true) &&
+        (r.surfaceNormalY ?? 1) > 0.85 &&
+        !isOffRoad &&
+        (r.y ?? 0) < 0.5
+      ) {
+        r.safeX = nearPt.x;
+        r.safeZ = nearPt.z;
+        r.safeYaw = Math.atan2(-nearPt.tx, -nearPt.tz);
+        r.safeS = r.trackS;
+        r.safeTrackIndex = r.trackIndex;
+      }
+
       // Wrong-way timer: velocity pointing opposite track tangent
       const spd = Math.hypot(r.vx, r.vz);
       const tangentDot = spd > 2.5 ? (r.vx * nearPt.tx + r.vz * nearPt.tz) / spd : 0;
@@ -1402,4 +1445,106 @@ export function stepRace(
   }
 
   return events;
+}
+
+/**
+ * Shortest-arc normalized slerp between two unit direction vectors with a safe
+ * non-collinear axis fallback so antiparallel (0,-1,0)->(0,1,0) never collapses to zero.
+ */
+function slerpUnitVectors(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  t: number,
+): { x: number; y: number; z: number } {
+  const aLen = Math.hypot(ax, ay, az);
+  const bLen = Math.hypot(bx, by, bz);
+  const ux = aLen > 1e-6 ? ax / aLen : 0;
+  const uy = aLen > 1e-6 ? ay / aLen : 1;
+  const uz = aLen > 1e-6 ? az / aLen : 0;
+  const vx = bLen > 1e-6 ? bx / bLen : 0;
+  const vy = bLen > 1e-6 ? by / bLen : 1;
+  const vz = bLen > 1e-6 ? bz / bLen : 0;
+  const alpha = Math.max(0, Math.min(1, t));
+  const dot = Math.max(-1, Math.min(1, ux * vx + uy * vy + uz * vz));
+  if (dot > 0.9999) return { x: vx, y: vy, z: vz };
+  if (dot < -0.9999) {
+    const px = Math.abs(ux) < 0.85 ? 1 : 0;
+    const py = Math.abs(ux) < 0.85 ? 0 : 1;
+    let rx = uy * 0 - uz * py;
+    let ry = uz * px - ux * 0;
+    let rz = ux * py - uy * px;
+    const rLen = Math.hypot(rx, ry, rz) || 1;
+    rx /= rLen;
+    ry /= rLen;
+    rz /= rLen;
+    const angle = Math.PI * alpha;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const ox = ux * cos + (ry * uz - rz * uy) * sin;
+    const oy = uy * cos + (rz * ux - rx * uz) * sin;
+    const oz = uz * cos + (rx * uy - ry * ux) * sin;
+    const oLen = Math.hypot(ox, oy, oz) || 1;
+    return { x: ox / oLen, y: oy / oLen, z: oz / oLen };
+  }
+  const theta = Math.acos(dot);
+  const sinT = Math.sin(theta) || 1;
+  const w0 = Math.sin((1 - alpha) * theta) / sinT;
+  const w1 = Math.sin(alpha * theta) / sinT;
+  const ox = ux * w0 + vx * w1;
+  const oy = uy * w0 + vy * w1;
+  const oz = uz * w0 + vz * w1;
+  const oLen = Math.hypot(ox, oy, oz) || 1;
+  return { x: ox / oLen, y: oy / oLen, z: oz / oLen };
+}
+
+function rotateNormalTowardUp(
+  nx: number,
+  ny: number,
+  nz: number,
+  alpha: number,
+): { x: number; y: number; z: number } {
+  return slerpUnitVectors(nx, ny, nz, 0, 1, 0, alpha);
+}
+
+/**
+ * Instant one-button safe-anchor reset: returns the racer upright on the last
+ * safe grounded track point with zero spin and gentle forward grace momentum.
+ */
+export function respawnRacerToSafeAnchor(racer: RacerState, track: TrackData): void {
+  const sm = sampleTrackAt(track, racer.safeS ?? racer.trackS);
+  const sx = racer.safeX ?? sm.x;
+  const sz = racer.safeZ ?? sm.z;
+  const syaw = racer.safeYaw ?? Math.atan2(-sm.tx, -sm.tz);
+  const { fx, fz } = forwardFromYaw(syaw);
+  const graceSpeed = 10;
+
+  racer.x = sx;
+  racer.z = sz;
+  racer.y = 0;
+  racer.vy = 0;
+  racer.grounded = true;
+  racer.airborneTimer = 0;
+  racer.onStuntKind = null;
+  racer.surfaceNormalX = 0;
+  racer.surfaceNormalY = 1;
+  racer.surfaceNormalZ = 0;
+  racer.yaw = syaw;
+  racer.moveYaw = syaw;
+  racer.speed = graceSpeed;
+  racer.vx = fx * graceSpeed;
+  racer.vz = fz * graceSpeed;
+  racer.driftAngle = 0;
+  racer.steerAngle = 0;
+  racer.steerInputSmoothed = 0;
+  racer.bodyRoll = 0;
+  racer.bodyPitch = 0;
+  racer.bodyHeave = 0;
+  racer.wrongWayTimer = 0;
+  racer.offTrackTimer = 0;
+  if (racer.safeS !== undefined) racer.trackS = racer.safeS;
+  if (racer.safeTrackIndex !== undefined) racer.trackIndex = racer.safeTrackIndex;
 }

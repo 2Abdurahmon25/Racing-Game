@@ -43,6 +43,7 @@ export interface HudDomRefs {
   shortcutBadgeRef: React.RefObject<HTMLDivElement | null>;
   offTrackBadgeRef?: React.RefObject<HTMLDivElement | null>;
   wrongWayBadgeRef?: React.RefObject<HTMLDivElement | null>;
+  stuntBadgeRef?: React.RefObject<HTMLDivElement | null>;
   minimapRef: React.RefObject<MinimapHandle | null>;
   perfTextRef: React.RefObject<HTMLDivElement | null>;
   shiftLedRefs: React.RefObject<Array<HTMLSpanElement | null>>;
@@ -310,6 +311,14 @@ export const RaceHud = React.memo(function RaceHud({
                 style={{ opacity: 0, visibility: 'hidden' }}
               >
                 Shortcut Line
+              </div>
+              <div
+                ref={refs.stuntBadgeRef}
+                data-testid="stunt-speed-badge"
+                className="rounded-md border border-amber-400/70 bg-amber-950/90 px-3.5 py-0.5 whitespace-nowrap text-xs font-extrabold tracking-[0.15em] text-amber-200 uppercase transition-opacity duration-150"
+                style={{ opacity: 0, visibility: 'hidden' }}
+              >
+                Boost For Stunt
               </div>
             </div>
           </div>

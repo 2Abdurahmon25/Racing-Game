@@ -226,39 +226,55 @@ export function buildStuntPieceFrames(
     let isGap = false;
 
     if (bp.kind === 'loop') {
-      // Smooth entry (0..0.14), full 360° vertical loop (0.14..0.86), smooth exit (0.86..1.0)
-      // with horizontal lateral offset so entry & exit ribbons never self-intersect.
-      const lateralShift = (smoothstep01(u) - 0.5) * loopOffset;
-      if (u < 0.14) {
-        const k = smoothstep01(u / 0.14);
-        px = base.x + base.nx * lateralShift * k * 0.35;
-        pz = base.z + base.nz * lateralShift * k * 0.35;
-        py = 0.08 + k * 0.35;
-      } else if (u <= 0.86) {
-        const midS = sampler.wrapS(startS + length * 0.5);
-        const mid = sampler.sampleAt(midS);
-        const lu = (u - 0.14) / 0.72; // 0..1 around 360° circle
+      // Single continuous reference frame across entry (0..0.14), 360° circle (0.14..0.86),
+      // and exit (0.86..1.0) so p(0.14-) == p(0.14+) and p(0.86-) == p(0.86+) with smooth C1 tangents.
+      const midS = sampler.wrapS(startS + length * 0.5);
+      const mid = sampler.sampleAt(midS);
+      const loopCenterY = loopRadius + 0.45;
+      const entrySpan = Math.max(18, loopRadius * 1.4);
+
+      const evalLoopPos = (uu: number): [number, number, number] => {
+        const lat = (smoothstep01(uu) - 0.5) * loopOffset;
+        if (uu < 0.14) {
+          const k = Math.max(0, uu / 0.14);
+          const fwd = -entrySpan * (1 - k);
+          const y = 0.08 + 0.37 * smoothstep01(k);
+          return [mid.x + mid.tx * fwd + mid.nx * lat, y, mid.z + mid.tz * fwd + mid.nz * lat];
+        }
+        if (uu <= 0.86) {
+          const lu = (uu - 0.14) / 0.72;
+          const theta = lu * Math.PI * 2;
+          const fwd = Math.sin(theta) * loopRadius;
+          const y = loopCenterY - Math.cos(theta) * loopRadius;
+          return [mid.x + mid.tx * fwd + mid.nx * lat, y, mid.z + mid.tz * fwd + mid.nz * lat];
+        }
+        const k = Math.min(1, (uu - 0.86) / 0.14);
+        const fwd = entrySpan * k;
+        const y = 0.45 - 0.37 * smoothstep01(k);
+        return [mid.x + mid.tx * fwd + mid.nx * lat, y, mid.z + mid.tz * fwd + mid.nz * lat];
+      };
+
+      [px, py, pz] = evalLoopPos(u);
+
+      if (u >= 0.14 && u <= 0.86) {
+        const lu = (u - 0.14) / 0.72;
         const theta = lu * Math.PI * 2;
-        const loopCenterY = loopRadius + 0.45;
-        const fwdOffset = Math.sin(theta) * loopRadius;
-        const heightOffset = -Math.cos(theta) * loopRadius;
-        const helixLat = (lu - 0.5) * loopOffset;
-
-        px = mid.x + mid.tx * fwdOffset + mid.nx * helixLat;
-        py = loopCenterY + heightOffset;
-        pz = mid.z + mid.tz * fwdOffset + mid.nz * helixLat;
-
-        // Tangent & inward-pointing normal along vertical circle
-        const rawTx = Math.cos(theta) * loopRadius * mid.tx + (loopOffset / (Math.PI * 2)) * mid.nx;
-        const rawTy = Math.sin(theta) * loopRadius;
-        const rawTz = Math.cos(theta) * loopRadius * mid.tz + (loopOffset / (Math.PI * 2)) * mid.nz;
-        [tx, ty, tz] = normalize3(rawTx, rawTy, rawTz);
+        const dLatDu = 6 * u * (1 - u) * loopOffset;
+        const dFwdDu = (Math.cos(theta) * loopRadius * Math.PI * 2) / 0.72;
+        const dYDu = (Math.sin(theta) * loopRadius * Math.PI * 2) / 0.72;
+        [tx, ty, tz] = normalize3(
+          mid.tx * dFwdDu + mid.nx * dLatDu,
+          dYDu,
+          mid.tz * dFwdDu + mid.nz * dLatDu,
+        );
         [ux, uy, uz] = normalize3(-Math.sin(theta) * mid.tx, Math.cos(theta), -Math.sin(theta) * mid.tz);
       } else {
-        const k = smoothstep01((1 - u) / 0.14);
-        px = base.x + base.nx * lateralShift * 0.35 * k;
-        pz = base.z + base.nz * lateralShift * 0.35 * k;
-        py = 0.08 + k * 0.35;
+        const eps = 1e-3;
+        const pPrev = evalLoopPos(Math.max(0, u - eps));
+        const pNext = evalLoopPos(Math.min(1, u + eps));
+        [tx, ty, tz] = normalize3(pNext[0] - pPrev[0], pNext[1] - pPrev[1], pNext[2] - pPrev[2]);
+        const [rxTmp, ryTmp, rzTmp] = normalize3(...cross3(tx, ty, tz, 0, 1, 0));
+        [ux, uy, uz] = normalize3(...cross3(rxTmp, ryTmp, rzTmp, tx, ty, tz));
       }
     } else if (bp.kind === 'corkscrew') {
       // Helical 360° barrel roll with steady forward progression and modest lift
@@ -472,8 +488,18 @@ export function sampleStuntSurface(
     const st = stunts[i];
     const relS = wrapDeltaS(sHint, st.startS, totalLength);
     if (relS >= -1.5 && relS <= st.length + 1.5) {
+      const uCand = Math.max(0, Math.min(1, relS / st.length));
+      const fIdxCand = Math.min(st.frames.length - 1, Math.round(uCand * (st.frames.length - 1)));
+      const fc = st.frames[fIdxCand];
+      // Vertical proximity / detach guard so a car on the ground (y=0) inside a loop
+      // does not stay snapped to the elevated/overhead inverted deck.
+      const vertGap = Math.abs(y - fc.y);
+      const maxAttachGap = fc.isGap ? 18 : st.kind === 'half-pipe' ? 9.5 + st.pipeDepth : 7.5;
+      if (vertGap > maxAttachGap && fc.y > 4.5 && y < 2.2) {
+        continue;
+      }
       bestPiece = st;
-      bestU = Math.max(0, Math.min(1, relS / st.length));
+      bestU = uCand;
       break;
     }
   }
@@ -579,35 +605,51 @@ export function findNearestBoostPad(
 }
 
 /**
+ * Single-source cross-section point evaluator shared between rendered Three.js deck
+ * meshes and Jolt WASM collision triangles so curved half-pipes match exactly.
+ */
+export function getStuntCrossSectionPoint(
+  frame: StuntFrame,
+  piece: Pick<StuntPieceData, 'kind' | 'pipeDepth'>,
+  sNorm: number,
+  extraOffset = 0,
+): [number, number, number] {
+  const depth = piece.kind === 'half-pipe' ? sNorm * sNorm * piece.pipeDepth : 0;
+  const lat = sNorm * (frame.halfWidth + extraOffset);
+  return [
+    frame.x + frame.rx * lat + frame.ux * depth,
+    frame.y + frame.ry * lat + frame.uy * depth,
+    frame.z + frame.rz * lat + frame.uz * depth,
+  ];
+}
+
+export function getStuntCrossSegments(piece: Pick<StuntPieceData, 'kind'>): number {
+  return piece.kind === 'half-pipe' ? 10 : 1;
+}
+
+/**
  * Extracts flattened static collision triangles [ax,ay,az, bx,by,bz, cx,cy,cz, ...]
- * for optional Jolt WASM rigid-body mesh registration.
+ * for Jolt WASM rigid-body mesh registration using the shared cross-section helper.
  */
 export function buildStuntCollisionTriangles(stunts: readonly StuntPieceData[]): Float32Array {
   const tris: number[] = [];
   for (const st of stunts) {
     const frames = st.frames;
+    const crossSegs = getStuntCrossSegments(st);
     for (let i = 0; i < frames.length - 1; i++) {
       const f0 = frames[i];
       const f1 = frames[i + 1];
       if (f0.isGap || f1.isGap) continue;
-      const w0 = f0.halfWidth;
-      const w1 = f1.halfWidth;
-      const alx = f0.x - f0.rx * w0;
-      const aly = f0.y - f0.ry * w0;
-      const alz = f0.z - f0.rz * w0;
-      const arx = f0.x + f0.rx * w0;
-      const ary = f0.y + f0.ry * w0;
-      const arz = f0.z + f0.rz * w0;
-
-      const blx = f1.x - f1.rx * w1;
-      const bly = f1.y - f1.ry * w1;
-      const blz = f1.z - f1.rz * w1;
-      const brx = f1.x + f1.rx * w1;
-      const bry = f1.y + f1.ry * w1;
-      const brz = f1.z + f1.rz * w1;
-
-      tris.push(alx, aly, alz, arx, ary, arz, blx, bly, blz);
-      tris.push(arx, ary, arz, brx, bry, brz, blx, bly, blz);
+      for (let j = 0; j < crossSegs; j++) {
+        const a0 = -1 + (j / crossSegs) * 2;
+        const a1 = -1 + ((j + 1) / crossSegs) * 2;
+        const p0l = getStuntCrossSectionPoint(f0, st, a0);
+        const p0r = getStuntCrossSectionPoint(f0, st, a1);
+        const p1l = getStuntCrossSectionPoint(f1, st, a0);
+        const p1r = getStuntCrossSectionPoint(f1, st, a1);
+        tris.push(p0l[0], p0l[1], p0l[2], p0r[0], p0r[1], p0r[2], p1l[0], p1l[1], p1l[2]);
+        tris.push(p0r[0], p0r[1], p0r[2], p1r[0], p1r[1], p1r[2], p1l[0], p1l[1], p1l[2]);
+      }
     }
   }
   return new Float32Array(tris);

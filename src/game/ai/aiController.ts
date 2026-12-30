@@ -261,7 +261,13 @@ export function stepAiDriver(params: {
       r.speed = launchSpd;
       r.vx = recFx * launchSpd;
       r.vz = recFz * launchSpd;
-      r.aiStuckTimer = 0;
+      // Keep stuck recovery active until actually back near safe centerline and aligned
+      const distToSafe = Math.hypot(recoverX - r.x, recoverZ - r.z);
+      if (distToSafe < 2.2 && Math.abs(yawDiff) < 0.35 && launchSpd >= 14) {
+        r.aiStuckTimer = 0;
+      } else {
+        r.aiStuckTimer = Math.max(1.0, r.aiStuckTimer - dt * 0.5);
+      }
     }
   }
 
@@ -308,6 +314,9 @@ export function stepAiDriver(params: {
     let bestRightClear = nearSelf.lateral + maxLane;
     const launchDamp = elapsed < 1.5 ? 0.35 + (elapsed / 1.5) * 0.65 : 1.0;
 
+    const aheadCandidates: Array<{ aheadDist: number; latGap: number; otherLat: number }> = [];
+
+    // Pass 1: gather full left/right lane clearance across ALL peers before choosing pass direction
     for (let i = 0; i < peers.length; i++) {
       const other = peers[i];
       if (other.id === r.id || other.eliminated) continue;
@@ -318,7 +327,6 @@ export function stepAiDriver(params: {
           ? other.lateral
           : findNearestTrackPoint(track, other.x, other.z, other.trackIndex).lateral;
 
-      // Measure free space on each side when a car is ahead
       if (aheadDist > 0.5 && aheadDist < 32) {
         const latGap = nearSelf.lateral - otherLat;
         if (otherLat > nearSelf.lateral - 1.5) {
@@ -332,10 +340,7 @@ export function stepAiDriver(params: {
           overtakeUrgency = Math.max(overtakeUrgency, other.isPlayer ? 1.0 : 0.72);
         }
         if (Math.abs(latGap) < 4.4) {
-          const leftSpace = maxLane - otherLat + bestLeftClear * 0.4;
-          const rightSpace = otherLat + maxLane + bestRightClear * 0.4;
-          const passDir = leftSpace >= rightSpace ? 1 : -1;
-          trafficPush += passDir * (4.8 * prof.passAggression * (1 - aheadDist / 34));
+          aheadCandidates.push({ aheadDist, latGap, otherLat });
         }
         // Smooth longitudinal speed-matching if directly boxed behind a slower car
         if (aheadDist < 9.5 && Math.abs(latGap) < 2.9 && other.speed < r.speed + 2) {
@@ -364,6 +369,15 @@ export function stepAiDriver(params: {
           sideSafetyPush += Math.sign(latDiff) * squeezeWeight * (1 - Math.abs(latDiff) / 4.2);
         }
       }
+    }
+
+    // Pass 2: pick overtaking direction using complete clearance info from all peers
+    for (let i = 0; i < aheadCandidates.length; i++) {
+      const c = aheadCandidates[i];
+      const leftSpace = maxLane - c.otherLat + bestLeftClear * 0.65;
+      const rightSpace = c.otherLat + maxLane + bestRightClear * 0.65;
+      const passDir = leftSpace >= rightSpace ? 1 : -1;
+      trafficPush += passDir * (4.8 * prof.passAggression * (1 - c.aheadDist / 34));
     }
 
     // Clamp summed pushes so pack clusters never produce violent lateral swerves
@@ -481,7 +495,15 @@ export function stepAiDriver(params: {
     }
   }
 
-  const desiredYaw = yawFromForward(tx - r.x, tz - r.z);
+  // Deterministic seeded micro-mistake wobble on sharp corners (applied to steering)
+  const mistakeRate = TUNING.ai.mistakeRateByDifficulty[difficulty] ?? 0.03;
+  const cornerSharpness = Math.max(Math.abs(turnCurvature), Math.abs(deepCurvature) * 0.72);
+  const mistakeWave =
+    cornerSharpness > 0.28
+      ? Math.sin(elapsed * 2.1 + r.aiLanePhase * 3.7) * Math.min(0.08, mistakeRate * 1.4)
+      : 0;
+
+  const desiredYaw = yawFromForward(tx - r.x, tz - r.z) + mistakeWave;
   const yawDiff = normalizeAngle(desiredYaw - r.yaw);
 
   const turnRateScale = 0.92 + diffMult * 0.14;
@@ -490,29 +512,18 @@ export function stepAiDriver(params: {
   r.steerAngle = Math.max(-0.4, Math.min(0.4, yawDiff * 1.4));
   r.bodyRoll += (-r.steerAngle * 0.1 - r.bodyRoll) * (1 - Math.exp(-7 * dt));
 
-  // Deterministic seeded micro-mistake wobble on sharp corners (scaled by difficulty)
-  const mistakeRate = TUNING.ai.mistakeRateByDifficulty[difficulty] ?? 0.03;
-  const cornerSharpness = Math.max(Math.abs(turnCurvature), Math.abs(deepCurvature) * 0.72);
-  const mistakeWave =
-    cornerSharpness > 0.28
-      ? Math.sin(elapsed * 2.1 + r.aiLanePhase * 3.7) * Math.min(0.14, mistakeRate * 2.2)
-      : 0;
-
   // Corner braking & exit speed calculation scaled by surface & weather grip
   const combinedCurve = cornerSharpness;
   const sharpTurnPenalty = Math.max(
     0.62,
-    1 - combinedCurve * (0.42 / (prof.cornerConfidence * aiSurfaceMult)) - Math.abs(yawDiff) * 0.25 - Math.abs(mistakeWave) * 0.45,
+    1 - combinedCurve * (0.42 / (prof.cornerConfidence * aiSurfaceMult)) - Math.abs(yawDiff) * 0.25,
   );
 
-  // Strategic corner-exit & overtake nitro deployment with lockout hysteresis
+  // Strategic corner-exit & overtake nitro deployment with single lockout hysteresis update
   const spec = getCarSpec(r.carId);
   const straightEnough = Math.abs(turnCurvature) < 0.26 && Math.abs(yawDiff) < 0.18;
   const exitingCorner = Math.abs(immediateCurve) > 0.16 && Math.abs(deepCurvature) < 0.16;
-  let boostLocked = r.boostLocked ?? false;
-  if (r.boostFuel <= TUNING.nitro.cutoffThreshold) boostLocked = true;
-  if (boostLocked && r.boostFuel >= TUNING.nitro.rearmThreshold) boostLocked = false;
-  r.boostLocked = boostLocked;
+  const boostLocked = r.boostLocked ?? false;
 
   const strategicWindow =
     overtakeUrgency > 0.5 || exitingCorner || (Math.abs(deepCurvature) < 0.14 && r.boostFuel > 58);
@@ -528,11 +539,16 @@ export function stepAiDriver(params: {
   if (wantNitro) {
     r.isBoosting = true;
     r.boostFuel = Math.max(0, r.boostFuel - spec.boostDrain * 0.85 * dt);
-    if (r.boostFuel <= TUNING.nitro.cutoffThreshold) r.boostLocked = true;
   } else {
     r.isBoosting = false;
-    r.boostFuel = Math.min(100, r.boostFuel + 15.5 * dt);
-    if (r.boostLocked && r.boostFuel >= TUNING.nitro.rearmThreshold) r.boostLocked = false;
+    // Only passively recharge when moving so parked cars don't fill endlessly
+    const regenScale = r.speed > 5 ? 1.0 : 0.35;
+    r.boostFuel = Math.min(100, r.boostFuel + 10.5 * regenScale * dt);
+  }
+  if (r.boostFuel <= TUNING.nitro.cutoffThreshold) {
+    r.boostLocked = true;
+  } else if (boostLocked && r.boostFuel >= TUNING.nitro.rearmThreshold) {
+    r.boostLocked = false;
   }
 
   // Ensure AI maintains healthy entry momentum through upcoming stunts & boost pads
@@ -552,16 +568,17 @@ export function stepAiDriver(params: {
 
   const boostBonus = r.isBoosting ? 11.4 : 0;
   const gripSpeedScale = 0.88 + 0.12 * Math.min(1.05, aiSurfaceMult);
+  const maxAllowedSpeed = spec.boostMaxSpeed * (difficulty === 'legend' ? 0.99 : 0.95);
   const rawTargetSpeed = r.finished
     ? 10
     : Math.min(
-        spec.boostMaxSpeed * (difficulty === 'legend' ? 0.99 : 0.95),
-        Math.max(
-          stuntMinSpeed,
-          r.aiBaseSpeed * prof.speedBias * diffMult * sharpTurnPenalty * gripSpeedScale + slipstreamBonus + boostBonus,
-        ),
+        maxAllowedSpeed,
+        r.aiBaseSpeed * prof.speedBias * diffMult * sharpTurnPenalty * gripSpeedScale + slipstreamBonus + boostBonus,
       );
-  const targetSpeed = r.finished ? 10 : Math.min(rawTargetSpeed, blockedCapSpeed);
+  // Re-enforce stuntMinSpeed AFTER blockedCapSpeed so AI never stalls inside loops/inversions
+  const targetSpeed = r.finished
+    ? 10
+    : Math.min(maxAllowedSpeed, Math.max(stuntMinSpeed, Math.min(rawTargetSpeed, blockedCapSpeed)));
 
   const accel = r.speed < targetSpeed ? (r.isBoosting ? 36 : 22 * diffMult * gripSpeedScale) : 28;
   if (r.speed < targetSpeed) r.speed = Math.min(targetSpeed, r.speed + accel * dt);

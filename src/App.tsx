@@ -122,6 +122,7 @@ export default function App() {
   const shortcutBadgeRef = useRef<HTMLDivElement | null>(null);
   const offTrackBadgeRef = useRef<HTMLDivElement | null>(null);
   const wrongWayBadgeRef = useRef<HTMLDivElement | null>(null);
+  const stuntBadgeRef = useRef<HTMLDivElement | null>(null);
   const replayScrubRef = useRef<HTMLInputElement | null>(null);
   const replayTimeLabelRef = useRef<HTMLSpanElement | null>(null);
   const minimapRef = useRef<MinimapHandle | null>(null);
@@ -237,10 +238,11 @@ export default function App() {
       fov: prefs.ui.cameraFov,
       shake: prefs.ui.cameraShake,
       smoothness: prefs.ui.cameraSmoothness,
+      comfort: prefs.ui.cameraComfort ?? 'full-roll',
     });
     engineRef.current?.setKeyBindings(prefs.keyBindings);
     engineRef.current?.setGraphicsQuality(prefs.ui.graphicsQuality ?? 'auto');
-    void engineRef.current?.setPhysicsBackend(prefs.ui.physicsBackend ?? 'standard');
+    void engineRef.current?.setPhysicsBackend(prefs.ui.physicsBackend ?? 'jolt-wasm');
     engineRef.current?.setLaunchOptions({ difficulty: prefs.difficulty });
     setSelectedDifficulty(prefs.difficulty);
     setMuted(prefs.audio.muted);
@@ -739,6 +741,24 @@ export default function App() {
             wrongWayBadgeRef.current.style.opacity = ww ? '1' : '0';
             wrongWayBadgeRef.current.style.visibility = ww ? 'visible' : 'hidden';
           }
+          if (stuntBadgeRef.current) {
+            const stKind = ms.upcomingStuntKind;
+            if (stKind) {
+              const ok = Boolean(ms.upcomingStuntSpeedOk);
+              const label = stKind.replace('-', ' ').toUpperCase();
+              stuntBadgeRef.current.textContent = ok
+                ? `${label} · SPEED OK`
+                : `BOOST FOR ${label} (${ms.upcomingStuntMinMph ?? 100}+ MPH)`;
+              stuntBadgeRef.current.style.opacity = '1';
+              stuntBadgeRef.current.style.visibility = 'visible';
+              stuntBadgeRef.current.style.borderColor = ok ? 'rgba(34,197,94,0.75)' : 'rgba(251,191,36,0.8)';
+              stuntBadgeRef.current.style.backgroundColor = ok ? 'rgba(20,83,45,0.88)' : 'rgba(120,53,15,0.9)';
+              stuntBadgeRef.current.style.color = ok ? '#bbf7d0' : '#fde68a';
+            } else {
+              stuntBadgeRef.current.style.opacity = '0';
+              stuntBadgeRef.current.style.visibility = 'hidden';
+            }
+          }
           if (countdownOverlayRef.current && countdownTextRef.current) {
             const hintEl = countdownTextRef.current.nextElementSibling as HTMLElement | null;
             if (snap.countdownRemaining > 0) {
@@ -797,11 +817,11 @@ export default function App() {
       fov: prefsRef.current.ui.cameraFov,
       shake: prefsRef.current.ui.cameraShake,
       smoothness: prefsRef.current.ui.cameraSmoothness,
+      comfort: prefsRef.current.ui.cameraComfort ?? 'full-roll',
     });
     engine.setKeyBindings(prefsRef.current.keyBindings);
     engine.setGraphicsQuality(prefsRef.current.ui.graphicsQuality ?? 'auto');
-    void engine.setPhysicsBackend(prefsRef.current.ui.physicsBackend ?? 'standard');
-    void engine.setPhysicsBackend(prefsRef.current.ui.physicsBackend ?? 'standard');
+    void engine.setPhysicsBackend(prefsRef.current.ui.physicsBackend ?? 'jolt-wasm');
 
     engineRef.current = engine;
     const initMinimap = engine.getTrackMinimapData();
@@ -1252,6 +1272,7 @@ export default function App() {
       shortcutBadgeRef,
       offTrackBadgeRef,
       wrongWayBadgeRef,
+      stuntBadgeRef,
       minimapRef,
       perfTextRef,
       shiftLedRefs,

@@ -206,6 +206,7 @@ export interface KeyBindings {
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'auto';
 export type PhysicsBackendMode = 'standard' | 'jolt-wasm';
+export type CameraComfortMode = 'full-roll' | 'horizon-locked';
 
 export interface UiSettings {
   showPerfOverlay: boolean;
@@ -218,6 +219,7 @@ export interface UiSettings {
   showTelemetryBar: boolean;
   graphicsQuality?: GraphicsQuality;
   physicsBackend?: PhysicsBackendMode;
+  cameraComfort?: CameraComfortMode;
 }
 
 export interface LocalPreferences {
@@ -291,6 +293,9 @@ export interface ModeLiveStatus {
   championshipPoints?: number;
   sprintTargetSeconds?: number;
   sprintMedal?: 'gold' | 'silver' | 'bronze' | null;
+  upcomingStuntKind?: string | null;
+  upcomingStuntSpeedOk?: boolean;
+  upcomingStuntMinMph?: number;
 }
 
 export interface ChampionshipStanding {

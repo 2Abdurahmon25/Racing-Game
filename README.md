@@ -1,55 +1,57 @@
-# Salmon Drift — v5.1
+# Salmon Drift — v5.5
 
 A browser-based 3D drift-racing game built with **React 19 + TypeScript + Vite + Three.js (r188)**.
-Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds and modular **3D stunt sections**) with **26 customizable cars** (including the flagship **HYPERION ULTRA-X**), **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and an optional **Jolt Physics WebAssembly** backend.
+Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds and continuous **3D stunt sections**) with **26 customizable cars** (including the flagship **HYPERION ULTRA-X**), **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and **Jolt Physics WebAssembly** as the primary physics backend (with automatic fallback to `StandardPhysicsBackend`).
 
 ---
 
 ## Development & Verification
 
 ```bash
-npm install
-npm run dev      # Vite dev server on http://localhost:3000
-npm run lint     # TypeScript strict check (tsc --noEmit)
-npm test         # Run all unit & integration tests (tsx --test)
-npm run build    # Production bundle in dist/
-npm run preview  # Serve the production build locally
+bun install      # Or: npm install
+bun run dev      # Vite dev server on http://localhost:3000
+bun run lint     # TypeScript strict check (tsc --noEmit)
+bun test         # Run all unit & integration tests (CI uses Bun)
+bun run build    # Production bundle in dist/
+bun run preview  # Serve the production build locally
 ```
 
 The production build uses relative asset URLs (`base: './'`) so it deploys cleanly from any static host or subpath.
 
 ---
 
-## Release Highlights (v3.5 – v5.1)
+## Release Highlights (v3.5 – v5.5)
+
+### v5.5 — Continuous Stunts, Jolt Primary Solver, AI Fixes & Rendering Upgrade
+- **Continuous Stunt Geometry & Single-Source Collisions (`src/game/stunts.ts`, `src/game/stuntBuilder.ts`)**: Fixed the loop-de-loop C0/C1 entry/exit discontinuity by anchoring entry, circle, and exit to a unified reference frame with smoothstep helix offset and finite-difference ramp tangents/normals. Shared cross-section helpers keep half-pipe decks and Jolt triangle colliders in exact parity (`pipeDepth`), offset guardrails onto the lip, skip pylons on loops/inverted frames, and emit indexed smooth-normal decks.
+- **Jolt Physics WASM Primary Solver (`src/game/physics/joltBackend.ts`, `physicsBackend.ts`)**: Promoted `jolt-wasm` as the default physics backend with `loadStuntTriangles()` mesh collider loading and seamless automatic fallback to `StandardPhysicsBackend` if WASM fails or runs headless.
+- **Orthonormal Car & Camera Stability (`src/game/desertScene.ts`, `cameraController.ts`, `raceLogic.ts`)**: Replaced degenerate `setFromUnitVectors` with zero-allocation orthonormal `Matrix4.makeBasis()` alignment to stop upside-down heading flips; fixed antiparallel 180° flips when `camFwd` is collinear with `currentUp`; added shortest-arc airborne normal slerp, smooth lateral guardrail clamping, elevation-gated river checks (`y < 1.8`), instant safe-anchor reset (`R`), and a **Full Stunt Roll / Horizon-Locked** comfort toggle.
+- **Stunt Entry Speed Gates & AI Racecraft (`src/game/ai/aiController.ts`, `RaceHud.tsx`)**: Added amber→green speed-gate arches and a compact HUD stunt approach indicator; re-enforced `stuntMinSpeed` after `blockedCapSpeed` so AI never stalls in loops; switched peer clearance to a two-pass check; preserved stuck recovery until cleared; applied corner `mistakeWave` to steering; and deduplicated nitro lockout checks.
+- **CI Standardized on Bun (`.github/workflows/ci.yml`)**: Switched CI to `actions/checkout@v5` + `oven-sh/setup-bun@v2` matching `bun.lock`.
+- **v5.5 Rendering & VFX Pipeline (`src/game/engine/postProcessing.ts`, `shaders.ts`, `vfxSystem.ts`, `terrain.ts`)**:
+  - **Merged Post-Processing (`SpeedOpticsEffect`)**: `HalfFloatType` HDR pipeline with **radial blur**, **heat haze** distortion, lightweight horizon **depth of field**, mipmap **bloom**, SMAA, vignette, and **ACES Filmic tone mapping**.
+  - **Lighting, Materials & Atmosphere**: Procedural **HDR lighting** & cached **shadow mapping** (with self-shadowing across tracks/stunts), **PBR materials** with **metalness maps**, **subsurface scattering** foliage/sand sheen, water **refraction**/Fresnel shader, **atmospheric scattering** & directional **phase functions**, **ray-marched** sky/sun god rays, and surface **decals** (skid marks, curbs, wear).
+  - **Geometry, Particles & Destruction**: GPU **instancing**, subdivided curved stunt decks (**subdivision**), procedural `fastnoise-lite` terrain (**procedural terrain**), **additive blending** on boost pads/glows/sparks, high-speed **ribbon trails** (vapor/skids), and an **extra-detailed destruction system** with particle puffs, sparks, flying debris chunks, volumetric blasts, and impact hit-stop.
 
 ### v5.1 — Modular 3D Stunt Tracks & Surface-Relative Physics
-- **Procedural Stunt Geometry (`src/game/stunts.ts`, `src/game/stuntBuilder.ts`)**: Added deterministic (`mulberry32`) high-segment spline decks, raised guardrails, instanced support pylons, and BVH acceleration for **Loop-de-Loops** (horizontally offset entry/exit to eliminate self-intersection), **Corkscrews / Barrel Rolls**, **Banked Wall Rides (75°–110°)**, **Half-Pipes / U-Ramps**, **Twisted Ribbons (180° inverted road)**, and **Gap Jumps** across 7 featured circuits.
+- **Procedural Stunt Geometry (`src/game/stunts.ts`, `src/game/stuntBuilder.ts`)**: Added deterministic (`mulberry32`) high-segment spline decks, raised guardrails, instanced support pylons, and BVH acceleration for **Loop-de-Loops**, **Corkscrews / Barrel Rolls**, **Banked Wall Rides (75°–110°)**, **Half-Pipes / U-Ramps**, **Twisted Ribbons (180° inverted road)**, and **Gap Jumps** across 7 featured circuits.
 - **Surface-Relative Downforce & Alignment (`src/game/physics/vehiclePhysics.ts`)**: Tracks surface normals along local `-up`, aligns pitch/roll smoothly on steep banks and inversions, applies speed-scaled artificial local downforce on slopes `> 45°` and upside-down segments, and detaches under gravity below threshold speed.
-- **Boost Pads & Stunt-Aware Camera**: Deterministic Boost Pads precede stunt entrances and trigger forward impulse (preserving the `3% / 30%` nitro lockout hysteresis) with animated chevrons and SFX, while the follow camera interpolates its up-vector along the shortest arc without gimbal lock (preserving `V` rear-view and `C` camera cycling).
+- **Boost Pads & Stunt-Aware Camera**: Deterministic Boost Pads precede stunt entrances and trigger forward impulse (preserving the `3% / 30%` nitro lockout hysteresis) with animated chevrons and SFX.
 
 ### v4.5 — Jolt Physics WASM Adapter
-- **Opt-In Rigid-Body Backend (`src/game/physics/joltBackend.ts`)**: Added `jolt-physics` (WebAssembly) behind a clean `PhysicsBackend` interface alongside the default deterministic `StandardPhysicsBackend`.
-- **Zero Cost Unless Enabled**: Jolt WASM is lazy-loaded via Vite `?url` (`locateFile`) only when **Settings → Camera & HUD → Physics Engine → Jolt WASM (Beta)** is selected.
-- **Explicit Memory Lifecycle**: Every Jolt body, shape setting, filter, and `JoltInterface` is removed and released via `Jolt.destroy()` through `disposePhysicsResource()` in `src/game/engine/resourceManager.ts`, with automatic fallback to the standard drift solver if WASM fails to initialize.
-- **Unit Tests & Benchmark Helper**: Added `src/game/physics/joltBackend.test.ts` and `benchmarkPhysicsStep()` to compare frame times between `standard` and `jolt-wasm` backends.
+- **WebAssembly Rigid-Body Backend (`src/game/physics/joltBackend.ts`)**: Integrated `jolt-physics` behind `PhysicsBackend` with Vite `?url` lazy loading, explicit `Jolt.destroy()` lifecycle cleanup via `disposePhysicsResource()`, and `benchmarkPhysicsStep()`.
 
 ### v4 — Engine Modernization
-- **Modularized Engine Architecture**: Extracted core subsystems out of `src/game/desertScene.ts` (`focusManager`, `garageController`, `cameraController`, `worldBuilder`, `vfxSystem`, `postProcessing`, `bvhHelper`, `devTools`).
-- **Post-Processing & Adaptive Quality**: Replaced chained Three.js passes with **`pmndrs/postprocessing`** (`HalfFloatType`, merged `EffectPass`: Bloom, Vignette, SMAA, ACES Filmic tone mapping) and added **Low / Medium / High / Auto** graphics quality presets with hysteresis (`AutoQualityController`).
-- **Integrated Open-Source Stack**:
-  - **`fastnoise-lite`**: Deterministic terrain strata noise seeded via `mulberry32`.
-  - **`three-mesh-bvh`**: Static terrain bounding-volume hierarchy acceleration (auto-disposed on teardown).
-  - **`stats-gl` & `lil-gui`**: Dev-only live tuning & profiling drawer gated behind `import.meta.env.DEV`.
+- **Modularized Engine Architecture**: Extracted `focusManager`, `garageController`, `cameraController`, `worldBuilder`, `vfxSystem`, `postProcessing`, `bvhHelper`, and `devTools` out of `desertScene.ts`.
+- **Adaptive Quality & Open-Source Stack**: **Low / Medium / High / Auto** presets with hysteresis (`AutoQualityController`), `fastnoise-lite`, `three-mesh-bvh`, `stats-gl`, and `lil-gui` (dev only).
 
 ### v3.7 — Complete UI Redesign (1-to-1)
-- **Title Screen Command Deck**: 7 mode tabs, 10 biome filters, vertical track selector with biome gradients, live SVG track preview with roundabout markers, elevation sparkline, 2×3 specs grid, and driver XP bar.
-- **Race HUD & Minimap**: Left-stripe position card flush above a full 6-row live vertical leaderboard with gap deltas, centered millisecond lap timer with embedded sector progress bar, borderless floating circuit minimap with directional `YOU` arrow and `N` compass rose, curved 32-segment LED RPM bar, glowing orange gear badge, and `NITRO // N2O` gauge.
-- **Results Modal**: Metallic gold victory banner, slanted rank badge, primary/secondary telemetry cards, best lap divider, XP progress bar, and replay/photo/garage/race-again actions.
+- **Title Screen Command Deck**: 7 mode tabs, 10 biome filters, vertical track selector, live SVG track preview with roundabout markers, elevation sparkline, 2×3 specs grid, and driver XP bar.
+- **Race HUD & Results Modal**: Left-stripe position card, 6-row live leaderboard, millisecond timer + sector progress bar, borderless minimap, 32-segment LED RPM bar, `NITRO // N2O` gauge, and metallic gold victory modal.
 
 ### v3.5 – v3.6 — World, Physics & Optimization
-- **Solid Object Collisions**: Trees, palms, cacti, rocks, buildings, brick arches, floodlight poles, and roundabout islands are physically solid with glancing bounce physics (`track.solidColliders`).
-- **360° Roundabouts on All 24 Circuits**: Full drivable circular carousels with curbs, lane guides, and center monuments (twin carousels on F1 tracks).
-- **Deterministic Random Routes**: 7 procedural route variants (`CHICANE`, `SWEEPER`, `REVERSE`, `ALT SPLIT`, `HAIRPIN`, `CHAOS`, `SWITCHBACK`) seeded with `mulberry32` (zero `Math.random()` in `src/game/`).
+- **Solid Object Collisions & 360° Roundabouts**: Physically solid props and drivable circular carousels on all 24 circuits (twin carousels on F1 tracks).
+- **Clean Non-Overlapping Route Variants**: Deterministic route variants (`CHICANE`, `SWEEPER`, `REVERSE`, `ALT SPLIT`) seeded with `mulberry32` and validated by `hasCleanSplineGeometry` to eliminate overlapping loops.
 - **Rendering Optimizations**: GPU instancing, cached shadow updates, 3-level LOD with hysteresis, and shared material pooling.
 
 ---

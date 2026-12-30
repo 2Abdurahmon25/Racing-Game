@@ -10,10 +10,13 @@ import {
   computeSurfaceRelativePhysics,
 } from './physics/vehiclePhysics';
 import { VALID_MAP_IDS } from './storage/saveSchema';
+import { createInitialRaceState, respawnRacerToSafeAnchor } from './raceLogic';
 import {
   buildStuntCollisionTriangles,
   buildStuntPieceFrames,
   findNearestBoostPad,
+  getStuntCrossSectionPoint,
+  getStuntCrossSegments,
   rotateAroundAxis,
   sampleStuntSurface,
   type TrackBaseSampler,
@@ -89,6 +92,13 @@ test('all 6 stunt piece kinds produce finite orthonormal frames and collision tr
       assert.ok(Math.abs(tLen - 1) < 1e-2, `${kind} tangent should be unit length`);
       assert.ok(Math.abs(uLen - 1) < 1e-2, `${kind} up should be unit length`);
       assert.ok(Math.abs(rLen - 1) < 1e-2, `${kind} right should be unit length`);
+      // Orthonormality dot product checks
+      const dotTU = f.tx * f.ux + f.ty * f.uy + f.tz * f.uz;
+      const dotTR = f.tx * f.rx + f.ty * f.ry + f.tz * f.rz;
+      const dotUR = f.ux * f.rx + f.uy * f.ry + f.uz * f.rz;
+      assert.ok(Math.abs(dotTU) < 0.05, `${kind} t·u should be ~0, got ${dotTU}`);
+      assert.ok(Math.abs(dotTR) < 0.05, `${kind} t·r should be ~0, got ${dotTR}`);
+      assert.ok(Math.abs(dotUR) < 0.05, `${kind} u·r should be ~0, got ${dotUR}`);
     }
 
     const tris = buildStuntCollisionTriangles([piece]);
@@ -195,8 +205,8 @@ test('boost pad detection and nitro lockout hysteresis invariants hold', () => {
   const farAway = findNearestBoostPad(track.boostPads, pad.x + 500, pad.z + 500, 0);
   assert.equal(farAway, null);
 
-  assert.equal(BOOST_CUTOFF_THRESHOLD, 3);
-  assert.equal(BOOST_REARM_THRESHOLD, 30);
+  assert.equal(BOOST_CUTOFF_THRESHOLD, TUNING.nitro.cutoffThreshold);
+  assert.equal(BOOST_REARM_THRESHOLD, TUNING.nitro.rearmThreshold);
 });
 
 test('computeStuntCameraUp interpolates shortest arc through 90° and 180° without NaN or gimbal lock', () => {
@@ -227,4 +237,99 @@ test('MAP_CATALOG length (24) and VALID_MAP_IDS remain intact with 7 stunt-enabl
     if (m.stunts && m.stunts.length > 0) stuntMaps++;
   }
   assert.ok(stuntMaps >= 7, `Expected at least 7 stunt-enabled circuits, got ${stuntMaps}`);
+});
+
+test('v5.5 loop-de-loop is C0 continuous across u=0.14 entry and u=0.86 exit transitions', () => {
+  const sampler = makeStraightCircleSampler(1000, 10);
+  const loop = buildStuntPieceFrames(
+    { kind: 'loop', rel: 0.25, length: 120, radius: 18, segments: 120 },
+    sampler,
+    mulberry32(7),
+  );
+  const maxStepJump = 12;
+  for (let i = 1; i < loop.frames.length; i++) {
+    const a = loop.frames[i - 1];
+    const b = loop.frames[i];
+    const dist = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    assert.ok(
+      dist < maxStepJump,
+      `Loop discontinuity between frame ${i - 1} (u=${a.u.toFixed(3)}) and ${i} (u=${b.u.toFixed(3)}): jump=${dist.toFixed(2)}m`,
+    );
+  }
+  // Verify smooth ramp tangents near entry/exit aren't collapsed to flat (ty === 0)
+  const nearEntryRamp = loop.frames.find((f) => f.u >= 0.08 && f.u <= 0.12);
+  assert.ok(nearEntryRamp && nearEntryRamp.ty > 0.01, 'entry ramp should have real upward tangent slope');
+});
+
+test('v5.5 computeStuntCameraUp handles 180-deg flip with collinear camFwd and supports horizon-locked mode', () => {
+  // Collinear camFwd === currentUp with antiparallel targetUp must never return zero at alpha=0.5
+  const mid = computeStuntCameraUp(
+    { x: 0, y: 1, z: 0 },
+    { x: 0, y: -1, z: 0 },
+    Math.LN2, // alpha = 1 - exp(-1 * ln(2)) = 0.5
+    1,
+    0,
+    { x: 0, y: 1, z: 0 },
+  );
+  const midLen = Math.hypot(mid.x, mid.y, mid.z);
+  assert.ok(Number.isFinite(midLen) && Math.abs(midLen - 1) < 1e-4, `expected unit vector at alpha=0.5, got len=${midLen}`);
+
+  // Horizon-locked comfort mode keeps up vector upright even when track normal is inverted
+  const locked = computeStuntCameraUp(
+    { x: 0, y: -1, z: 0 },
+    { x: 0, y: -1, z: 0 },
+    1 / 60,
+    8,
+    0,
+    { x: 0, y: 0, z: 1 },
+    true,
+  );
+  assert.ok(locked.y > 0.99, `expected horizon-locked up.y > 0.99, got ${locked.y}`);
+
+  // Zero-length inputs safely fall back to world up
+  const safe = computeStuntCameraUp({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 1 / 60);
+  assert.deepEqual(safe, { x: 0, y: 1, z: 0 });
+});
+
+test('v5.5 half-pipe cross-section helper keeps collision triangles in parity with deck pipeDepth', () => {
+  const sampler = makeStraightCircleSampler(1000, 10);
+  const pipe = buildStuntPieceFrames(
+    { kind: 'half-pipe', rel: 0.3, length: 90, height: 4.5 },
+    sampler,
+    mulberry32(99),
+  );
+  assert.ok(getStuntCrossSegments(pipe) >= 8);
+  const centerPt = getStuntCrossSectionPoint(pipe.frames[10], pipe, 0);
+  const edgePt = getStuntCrossSectionPoint(pipe.frames[10], pipe, 1);
+  assert.ok(edgePt[1] - centerPt[1] >= pipe.pipeDepth * 0.9, 'half-pipe lip must rise by pipeDepth');
+  const tris = buildStuntCollisionTriangles([pipe]);
+  const expectedTris = (pipe.frames.length - 1) * getStuntCrossSegments(pipe) * 2;
+  assert.equal(tris.length / 9, expectedTris);
+});
+
+test('v5.5 respawnRacerToSafeAnchor restores upright zero-spin state with gentle forward grace speed', () => {
+  const track = buildTrack('red-canyon', 380, 0);
+  const state = createInitialRaceState(track, 'playing');
+  const player = state.racers.find((r) => r.isPlayer)!;
+  player.safeX = 12;
+  player.safeZ = -24;
+  player.safeYaw = 0.5;
+  player.safeS = 40;
+  player.y = 14;
+  player.vy = -12;
+  player.surfaceNormalX = 0;
+  player.surfaceNormalY = -1;
+  player.surfaceNormalZ = 0;
+  player.onStuntKind = 'loop';
+  player.driftAngle = 1.2;
+
+  respawnRacerToSafeAnchor(player, track);
+  assert.equal(player.x, 12);
+  assert.equal(player.z, -24);
+  assert.equal(player.y, 0);
+  assert.equal(player.vy, 0);
+  assert.equal(player.surfaceNormalY, 1);
+  assert.equal(player.onStuntKind, null);
+  assert.equal(player.driftAngle, 0);
+  assert.ok(player.speed >= 8, 'respawn should grant gentle forward grace momentum');
 });

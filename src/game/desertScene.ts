@@ -17,6 +17,7 @@ import {
   InputState,
   NORMAL_MAX_SPEED,
   RaceState,
+  respawnRacerToSafeAnchor,
   speedToMph,
   stepRace,
 } from './raceLogic';
@@ -35,7 +36,7 @@ import {
   ObstacleVisualHandle,
 } from './terrain';
 import { createGameTextures, GameTextures } from './textures';
-import { buildTrack, rollRouteSeed, sampleTrackAt, TrackData } from './track';
+import { buildTrack, rollRouteSeed, sampleTrackAt, TrackData, wrapDistance } from './track';
 import {
   buildMapLandmarks,
   buildRoadsideMotorsportProps,
@@ -60,6 +61,7 @@ import {
   disposePhysicsResource,
 } from './engine/resourceManager';
 import { createPhysicsBackend } from './physics/joltBackend';
+import { TUNING } from './physics/tuning';
 import type {
   PhysicsBackend,
   PhysicsBackendDiagnostics,
@@ -99,6 +101,7 @@ import {
   nextChaseCameraPreset,
 } from './engine/cameraController';
 import { buildStuntWorld, StuntWorldHandles } from './stuntBuilder';
+import { buildStuntCollisionTriangles } from './stunts';
 import {
   DEBRIS_POOL_SIZE,
   DebrisChunk,
@@ -135,6 +138,7 @@ import { GamepadPoller } from './input/gamepadAndTouch';
 import { DEFAULT_KEY_BINDINGS } from './storage/localSettings';
 import {
   AudioSettings,
+  CameraComfortMode,
   ChaseCameraPreset,
   ExhaustStyle,
   GarageCameraPreset,
@@ -496,10 +500,13 @@ export class DesertRaceEngine {
   private smoothedCamYaw = 0;
   private camBankAngle = 0;
   private camUpVec = { x: 0, y: 1, z: 0 };
+  private cameraComfort: CameraComfortMode = 'full-roll';
   private _stuntUp = new THREE.Vector3(0, 1, 0);
   private _stuntNormal = new THREE.Vector3(0, 1, 0);
-  private _stuntAlignQ = new THREE.Quaternion();
-  private _stuntYawQ = new THREE.Quaternion();
+  private _carFwd = new THREE.Vector3(0, 0, -1);
+  private _carRight = new THREE.Vector3(1, 0, 0);
+  private _carBackZ = new THREE.Vector3(0, 0, 1);
+  private _carBasis = new THREE.Matrix4();
 
   // Interactive 3D Garage Orbit state (2.38 rad = front-three-quarter hero showcase view!)
   private garageCameraPreset: GarageCameraPreset = 'hero';
@@ -1026,6 +1033,9 @@ export class DesertRaceEngine {
     this.apronMesh.position.set(cfg.center.x, -2.6, cfg.center.z);
     this.stuntWorld = null;
     this.physicsBackend.loadTrackColliders(this.track.solidColliders, 0);
+    if (this.track.stunts && this.track.stunts.length > 0) {
+      this.physicsBackend.loadStuntTriangles?.(buildStuntCollisionTriangles(this.track.stunts));
+    }
     this.stuntWorld = buildStuntWorld(this.track, this.worldGroup, this.isSoftwareGl);
 
     this.blockadeMeshes = buildTrackAndRiverWorld(
@@ -1213,6 +1223,9 @@ export class DesertRaceEngine {
       return;
     }
     next.loadTrackColliders(this.track.solidColliders, 0);
+    if (this.track.stunts && this.track.stunts.length > 0) {
+      next.loadStuntTriangles?.(buildStuntCollisionTriangles(this.track.stunts));
+    }
   }
 
   public getPhysicsDiagnostics(): PhysicsBackendDiagnostics {
@@ -1599,27 +1612,17 @@ export class DesertRaceEngine {
     focusGameCanvas(this.renderer.domElement);
   }
 
-  /** Re-seats the player car on the track centreline after being pinned. */
+  /** Instant one-button safe-anchor reset: returns player upright with zero spin and gentle grace momentum. */
   private recoverPlayer(): void {
     const p = getPlayerRacer(this.state);
+    respawnRacerToSafeAnchor(p, this.track);
     const sm = sampleTrackAt(this.track, p.trackS);
-    p.x = sm.x;
-    p.z = sm.z;
-    p.yaw = Math.atan2(sm.tx, sm.tz);
-    p.moveYaw = p.yaw;
-    p.vx = 0;
-    p.vz = 0;
-    p.speed = 0;
-    p.driftAngle = 0;
-    p.steerAngle = 0;
-    p.steerInputSmoothed = 0;
-    p.trackIndex = this.track.samples.reduce((best, smp, idx) => {
-      const d = (smp.x - sm.x) ** 2 + (smp.z - sm.z) ** 2;
-      return d < best.d ? { d, i: idx } : best;
-    }, { d: Infinity, i: 0 }).i;
-    this.camPos.set(sm.x - sm.tx * 10.8, 4.65, sm.z - sm.tz * 10.8);
-    this.camLook.set(sm.x + sm.tx * 14, 1.72, sm.z + sm.tz * 14);
-    this.shakeTrauma = Math.max(this.shakeTrauma, 0.35);
+    const { fx, fz } = forwardFromYaw(p.yaw);
+    this.camPos.set(p.x - fx * 10.8, 4.65, p.z - fz * 10.8);
+    this.camLook.set(p.x + fx * 14, 1.72, p.z + fz * 14);
+    this.camUpVec = { x: 0, y: 1, z: 0 };
+    void sm;
+    this.shakeTrauma = Math.max(this.shakeTrauma, 0.2);
   }
 
   public startRace(): void {
@@ -1812,11 +1815,19 @@ export class DesertRaceEngine {
     return next;
   }
 
-  public setCameraSettings(settings: { fov?: number; shake?: number; smoothness?: number }): void {
+  public setCameraSettings(settings: {
+    fov?: number;
+    shake?: number;
+    smoothness?: number;
+    comfort?: CameraComfortMode;
+  }): void {
     const clamped = clampCameraSettings(settings);
     if (clamped.fov !== undefined) this.cameraFovBase = clamped.fov;
     if (clamped.shake !== undefined) this.cameraShakeScale = clamped.shake;
     if (clamped.smoothness !== undefined) this.cameraSmoothScale = clamped.smoothness;
+    if (settings.comfort === 'full-roll' || settings.comfort === 'horizon-locked') {
+      this.cameraComfort = settings.comfort;
+    }
   }
 
   public setKeyBindings(bindings: KeyBindings): void {
@@ -2383,10 +2394,22 @@ export class DesertRaceEngine {
         const sny = replaySample ? 1 : (r.surfaceNormalY ?? 1);
         const snz = replaySample ? 0 : (r.surfaceNormalZ ?? 0);
         if (sny < 0.999) {
+          // Orthonormal basis alignment prevents 180-deg heading flips when inverted
           this._stuntNormal.set(snx, sny, snz).normalize();
-          this._stuntAlignQ.setFromUnitVectors(this._stuntUp, this._stuntNormal);
-          this._stuntYawQ.setFromAxisAngle(this._stuntUp, pose.yaw);
-          rig.root.quaternion.copy(this._stuntAlignQ).multiply(this._stuntYawQ);
+          const f = forwardFromYaw(pose.yaw);
+          // Project heading onto plane perpendicular to surface normal (with safe fallback if collinear)
+          this._carFwd.set(f.fx, 0, f.fz);
+          const proj = this._carFwd.dot(this._stuntNormal);
+          this._carFwd.addScaledVector(this._stuntNormal, -proj);
+          if (this._carFwd.lengthSq() < 1e-5) {
+            this._carFwd.set(0, 0, -1).addScaledVector(this._stuntNormal, this._stuntNormal.z);
+          }
+          this._carFwd.normalize();
+          // Car local -Z is forward, +Y is up, +X is right
+          this._carRight.crossVectors(this._carFwd, this._stuntNormal).normalize();
+          this._carBackZ.copy(this._carFwd).negate();
+          this._carBasis.makeBasis(this._carRight, this._stuntNormal, this._carBackZ);
+          rig.root.quaternion.setFromRotationMatrix(this._carBasis);
         } else {
           rig.root.quaternion.setFromAxisAngle(this._stuntUp, pose.yaw);
         }
@@ -2864,19 +2887,30 @@ export class DesertRaceEngine {
       this.state.phase === 'playing' && !this.rearViewHeld
         ? { x: p.surfaceNormalX ?? 0, y: p.surfaceNormalY ?? 1, z: p.surfaceNormalZ ?? 0 }
         : { x: 0, y: 1, z: 0 };
+    const isHorizonLocked = this.cameraComfort === 'horizon-locked';
     const nextUp = computeStuntCameraUp(
       this.camUpVec,
       targetUpVec,
       dt,
       8.0,
       0,
+      undefined,
+      isHorizonLocked,
     );
     this.camUpVec = nextUp;
-    const bankedUp = computeStuntCameraUp(nextUp, nextUp, 1, 100, this.camBankAngle, {
-      x: camFwd.x,
-      y: camFwd.y,
-      z: camFwd.z,
-    });
+    const bankedUp = computeStuntCameraUp(
+      nextUp,
+      nextUp,
+      1,
+      100,
+      this.camBankAngle,
+      {
+        x: camFwd.x,
+        y: camFwd.y,
+        z: camFwd.z,
+      },
+      isHorizonLocked,
+    );
     this.camera.up.set(bankedUp.x, bankedUp.y, bankedUp.z);
     this.camera.lookAt(this.camLook);
 
@@ -3010,6 +3044,32 @@ export class DesertRaceEngine {
         surface: p.surface,
         sprintTargetSeconds: ms.sprintTargetSeconds,
         sprintMedal: ms.sprintMedal,
+        ...(() => {
+          if (!this.track.stunts || this.track.stunts.length === 0) {
+            return { upcomingStuntKind: null, upcomingStuntSpeedOk: true, upcomingStuntMinMph: 0 };
+          }
+          for (let i = 0; i < this.track.stunts.length; i++) {
+            const st = this.track.stunts[i];
+            if (
+              st.kind !== 'loop' &&
+              st.kind !== 'corkscrew' &&
+              st.kind !== 'twisted-ribbon' &&
+              st.kind !== 'gap-jump'
+            ) {
+              continue;
+            }
+            const dist = wrapDistance(st.startS - p.trackS, this.track.totalLength);
+            if (dist < 65 || dist > this.track.totalLength - st.length) {
+              const reqSpeed = TUNING.stunt.invertedStickSpeed * 1.1;
+              return {
+                upcomingStuntKind: st.kind,
+                upcomingStuntSpeedOk: Math.abs(p.speed) >= reqSpeed,
+                upcomingStuntMinMph: Math.round(speedToMph(reqSpeed)),
+              };
+            }
+          }
+          return { upcomingStuntKind: null, upcomingStuntSpeedOk: true, upcomingStuntMinMph: 0 };
+        })(),
       },
     });
   }
@@ -3751,7 +3811,13 @@ export class DesertRaceEngine {
     }
 
 
-    this.stuntWorld?.updateBoostPads(timeSec);
+    const pListener = getPlayerRacer(this.state);
+    this.stuntWorld?.updateBoostPads(timeSec, pListener.speed);
+    const speedNorm = Math.max(0, Math.min(1, (Math.abs(pListener.speed) - 24) / 42));
+    const radialBlur = this.state.phase === 'playing' ? speedNorm * 0.35 + (pListener.isBoosting ? 0.65 : 0) : 0;
+    const heatHaze = this.state.phase === 'playing' ? (pListener.isBoosting ? 0.55 : speedNorm * 0.22) : 0.08;
+    const dofStrength = this.state.phase === 'photo' ? 0.45 : this.state.phase === 'playing' ? 0.14 : 0.22;
+    this.postFx?.setSpeedOptics(radialBlur, heatHaze, dofStrength, timeSec);
     this.devTools?.update();
     if (this.physicsBackendKind === 'jolt-wasm' && this.physicsBackend.isReady()) {
       for (const r of this.state.racers) {
@@ -3768,7 +3834,6 @@ export class DesertRaceEngine {
       }
       this.physicsBackend.step(dt);
     }
-    const pListener = getPlayerRacer(this.state);
     const fwd = forwardFromYaw(pListener.yaw);
     this.sound.updateSpatialListener(pListener.x, 1.5, pListener.z, fwd.fx, fwd.fz);
 

@@ -109,11 +109,11 @@ const BIOME_FILTERS: Array<{ id: MapBiomeGroup | 'all'; label: string }> = [
 ];
 
 const V51_CHANGES = [
-  'v5.1 Modular 3D Stunt Tracks: Added Loop-de-Loops (with horizontal entry/exit offset), Corkscrews, Banked Wall Rides (75°–110°), Half-Pipes, Twisted Ribbons (180° inverted road), and Gap Jumps across 7 featured circuits with raised guardrails and instanced pylons.',
-  'Surface-Relative Downforce Physics: Detects track normals along local -up, smoothly aligns pitch/roll on steep banks and inversions, applies speed-scaled artificial downforce above 45° or upside down, and detaches naturally below minimum speed.',
-  'Boost Pads & Stunt-Aware Camera: Deterministic Boost Pads placed ahead of stunt entrances give forward impulse while keeping 3%/30% nitro lockout hysteresis, paired with shortest-arc gimbal-lock-free follow camera up-vector interpolation.',
-  'v5.0 Engine & Feel: True fixed-timestep physics with impact hit-stop, handbrake drifting (Shift / RB / DRF), drift-to-earn nitro recharge, high-speed water hydroplaning, and analogue gamepad support.',
-  '24 Circuits & 360° Roundabouts: Complete drive-around roundabouts on every track, solid object collisions, clean non-overlapping route variants, and 26 customizable cars including the flagship HYPERION ULTRA-X.',
+  'v5.5 Continuous Stunts & Jolt Primary Solver: Fixed loop-de-loop C0/C1 entry/exit continuity, unified half-pipe cross-section mesh & Jolt WASM triangle colliders, elevated river water gating, and safe-anchor instant respawn (R).',
+  'Orthonormal Car & Camera Orientation: Eliminated upside-down heading flips and antiparallel camera singularities, added Horizon-Locked stunt camera comfort toggle, and added live stunt entry speed gates & HUD signifiers.',
+  'AI Racecraft & CI Standardization: Fixed AI stunt momentum floor behind traffic, two-pass peer clearance, persistent stuck recovery, deduplicated nitro lockout, and Bun-standardized CI workflow.',
+  'v5.5 Rendering & VFX Pipeline: Added merged SpeedOpticsEffect (radial blur, heat haze distortion, subtle depth-of-field), additive boost pads, HalfFloat HDR + ACES Filmic tone mapping, instancing, PBR/metalness maps, shadow mapping, and particle/vapor/debris destruction.',
+  '24 Circuits & 26 Cars: Clean non-overlapping route variants, 360° roundabouts on every track, and the flagship HYPERION ULTRA-X hypercar.',
 ];
 
 function getMapBiome(mp: MapConfig): MapBiomeGroup {
@@ -401,7 +401,7 @@ export function TitleScreen({
               className="pointer-events-auto flex cursor-pointer items-center gap-1 rounded-md border border-orange-400/50 bg-orange-500/20 px-2.5 py-1 font-display text-[11px] font-extrabold tracking-[0.14em] text-orange-300 uppercase backdrop-blur-md transition hover:border-orange-300 hover:bg-orange-500/30"
             >
               <Sparkles className="h-3 w-3" />
-              <span>V5.1</span>
+              <span>V5.5</span>
             </button>
           </div>
           <p className="hud-shadow mt-1.5 flex items-center gap-1.5 truncate text-[11px] font-semibold tracking-[0.12em] text-slate-200/95 uppercase sm:text-xs">
@@ -875,13 +875,13 @@ export function TitleScreen({
         </p>
       </div>
 
-      {/* v5.1 Changelog Modal */}
+      {/* v5.5 Changelog Modal */}
       {showChangelog && (
         <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Salmon Drift v5.1 Changes"
+            aria-label="Salmon Drift v5.5 Changes"
             className="glass-panel-strong animate-glass-in flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-hidden rounded-2xl p-5 select-text sm:p-6"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -890,7 +890,7 @@ export function TitleScreen({
                   Release Notes
                 </span>
                 <h2 className="font-display mt-0.5 text-2xl font-bold text-white">
-                  Salmon Drift v5.1
+                  Salmon Drift v5.5
                 </h2>
               </div>
               <button

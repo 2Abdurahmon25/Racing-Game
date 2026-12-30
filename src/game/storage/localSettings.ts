@@ -1,5 +1,5 @@
 import { TUNING } from '../physics/tuning';
-import { ChaseCameraPreset, DifficultyLevel, GraphicsQuality, KeyBindings, LocalPreferences, PhysicsBackendMode } from '../types';
+import { CameraComfortMode, ChaseCameraPreset, DifficultyLevel, GraphicsQuality, KeyBindings, LocalPreferences, PhysicsBackendMode } from '../types';
 
 const PREFS_KEY = 'salmon_drift_prefs_v2';
 
@@ -39,7 +39,8 @@ export const DEFAULT_LOCAL_PREFERENCES: LocalPreferences = {
     cameraSmoothness: 1.0,
     showTelemetryBar: true,
     graphicsQuality: 'auto',
-    physicsBackend: 'standard',
+    physicsBackend: 'jolt-wasm',
+    cameraComfort: 'full-roll',
   },
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
@@ -123,7 +124,12 @@ export function loadLocalPreferences(): LocalPreferences {
           parsed.ui?.physicsBackend as PhysicsBackendMode,
         )
           ? (parsed.ui?.physicsBackend as PhysicsBackendMode)
-          : 'standard',
+          : 'jolt-wasm',
+        cameraComfort: (['full-roll', 'horizon-locked'] as CameraComfortMode[]).includes(
+          parsed.ui?.cameraComfort as CameraComfortMode,
+        )
+          ? (parsed.ui?.cameraComfort as CameraComfortMode)
+          : 'full-roll',
       },
       keyBindings: {
         accelerate: safeKey(parsed.keyBindings?.accelerate, def.keyBindings.accelerate),

@@ -29,6 +29,7 @@ type JoltInstanceRef = {
   staticBodyIds: any[];
   dynamicBodies: Map<string, any>;
   groundBodyId: any | null;
+  stuntBodyId: any | null;
 };
 
 let cachedJoltPromise: Promise<JoltModule> | null = null;
@@ -64,6 +65,7 @@ export class JoltPhysicsBackend implements PhysicsBackend {
   private lastStepMs = 0;
   private fallbackReason: string | null = null;
   private pendingColliders: { colliders: SolidCollider[]; groundY: number } | null = null;
+  private pendingStuntTris: Float32Array | null = null;
 
   public isReady(): boolean {
     return this.ref !== null && !this.disposed;
@@ -126,6 +128,7 @@ export class JoltPhysicsBackend implements PhysicsBackend {
         staticBodyIds: [],
         dynamicBodies: new Map(),
         groundBodyId: null,
+        stuntBodyId: null,
       };
       this.fallbackReason = null;
       this.initTimeMs = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
@@ -134,6 +137,11 @@ export class JoltPhysicsBackend implements PhysicsBackend {
         const pending = this.pendingColliders;
         this.pendingColliders = null;
         this.loadTrackColliders(pending.colliders, pending.groundY);
+      }
+      if (this.pendingStuntTris) {
+        const tris = this.pendingStuntTris;
+        this.pendingStuntTris = null;
+        this.loadStuntTriangles(tris);
       }
       return true;
     } catch (err) {
@@ -157,6 +165,13 @@ export class JoltPhysicsBackend implements PhysicsBackend {
       bodyInterface.DestroyBody(this.ref.groundBodyId);
       jolt.destroy(this.ref.groundBodyId);
       this.ref.groundBodyId = null;
+    }
+
+    if (this.ref.stuntBodyId) {
+      bodyInterface.RemoveBody(this.ref.stuntBodyId);
+      bodyInterface.DestroyBody(this.ref.stuntBodyId);
+      jolt.destroy(this.ref.stuntBodyId);
+      this.ref.stuntBodyId = null;
     }
   }
 
@@ -224,6 +239,65 @@ export class JoltPhysicsBackend implements PhysicsBackend {
     }
 
     Jolt.destroy(identityQuat);
+  }
+
+  public loadStuntTriangles(tris: Float32Array): void {
+    if (this.disposed || tris.length < 9) return;
+    if (!this.ref) {
+      this.pendingStuntTris = tris;
+      return;
+    }
+
+    const { jolt: Jolt, bodyInterface } = this.ref;
+    if (this.ref.stuntBodyId) {
+      bodyInterface.RemoveBody(this.ref.stuntBodyId);
+      bodyInterface.DestroyBody(this.ref.stuntBodyId);
+      Jolt.destroy(this.ref.stuntBodyId);
+      this.ref.stuntBodyId = null;
+    }
+
+    try {
+      const triList = new Jolt.TriangleList();
+      const triCount = Math.floor(tris.length / 9);
+      for (let i = 0; i < triCount; i++) {
+        const o = i * 9;
+        const v0 = new Jolt.Vec3(tris[o], tris[o + 1], tris[o + 2]);
+        const v1 = new Jolt.Vec3(tris[o + 3], tris[o + 4], tris[o + 5]);
+        const v2 = new Jolt.Vec3(tris[o + 6], tris[o + 7], tris[o + 8]);
+        const t = new Jolt.Triangle(v0, v1, v2);
+        triList.push_back(t);
+        Jolt.destroy(t);
+        Jolt.destroy(v2);
+        Jolt.destroy(v1);
+        Jolt.destroy(v0);
+      }
+      const meshSettings = new Jolt.MeshShapeSettings(triList);
+      const shapeResult = meshSettings.Create();
+      if (shapeResult && !shapeResult.HasError?.()) {
+        const shape = shapeResult.Get();
+        const origin = new Jolt.RVec3(0, 0, 0);
+        const identity = new Jolt.Quat(0, 0, 0, 1);
+        const bodySettings = new Jolt.BodyCreationSettings(
+          shape,
+          origin,
+          identity,
+          Jolt.EMotionType_Static,
+          LAYER_NON_MOVING,
+        );
+        this.ref.stuntBodyId = bodyInterface.CreateAndAddBody(
+          bodySettings,
+          Jolt.EActivation_DontActivate,
+        );
+        Jolt.destroy(bodySettings);
+        Jolt.destroy(identity);
+        Jolt.destroy(origin);
+      }
+      Jolt.destroy(meshSettings);
+      Jolt.destroy(triList);
+    } catch (err) {
+      this.fallbackReason =
+        err instanceof Error ? `Stunt mesh error: ${err.message}` : 'Failed to build Jolt stunt mesh';
+    }
   }
 
   public syncVehicleBody(state: VehicleBodySync): void {
@@ -303,7 +377,10 @@ export class JoltPhysicsBackend implements PhysicsBackend {
       initialized: true,
       initTimeMs: this.initTimeMs,
       lastStepMs: this.lastStepMs,
-      staticBodyCount: this.ref.staticBodyIds.length + (this.ref.groundBodyId ? 1 : 0),
+      staticBodyCount:
+        this.ref.staticBodyIds.length +
+        (this.ref.groundBodyId ? 1 : 0) +
+        (this.ref.stuntBodyId ? 1 : 0),
       dynamicBodyCount: this.ref.dynamicBodies.size,
       freeMemoryBytes:
         typeof joltInterface.sGetFreeMemory === 'function' ? joltInterface.sGetFreeMemory() : null,
@@ -319,6 +396,7 @@ export class JoltPhysicsBackend implements PhysicsBackend {
     if (this.disposed) return;
     this.disposed = true;
     this.pendingColliders = null;
+    this.pendingStuntTris = null;
     if (!this.ref) return;
 
     this.clearDynamicBodies();

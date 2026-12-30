@@ -80,16 +80,42 @@ export function computeStuntCameraUp(
   rate = 7.5,
   bankAngle = 0,
   camFwd?: Vec3Tuple,
+  horizonLocked = false,
 ): Vec3Tuple {
-  const cLen = Math.hypot(currentUp.x, currentUp.y, currentUp.z) || 1;
-  const cx = currentUp.x / cLen;
-  const cy = currentUp.y / cLen;
-  const cz = currentUp.z / cLen;
+  if (horizonLocked) {
+    // Comfort mode keeps the horizon level with optional gentle banking roll
+    const safeUp = { x: 0, y: 1, z: 0 };
+    if (camFwd && Math.abs(bankAngle) > 1e-5) {
+      const fLen = Math.hypot(camFwd.x, camFwd.y, camFwd.z);
+      if (fLen > 1e-5) {
+        const clampedBank = Math.max(-0.18, Math.min(0.18, bankAngle * 0.35));
+        const fx = camFwd.x / fLen;
+        const fy = camFwd.y / fLen;
+        const fz = camFwd.z / fLen;
+        const cos = Math.cos(clampedBank);
+        const sin = Math.sin(clampedBank);
+        const d = fy;
+        const crx = -fz;
+        const crz = fx;
+        const ux = crx * sin + fx * d * (1 - cos);
+        const uy = cos + fy * d * (1 - cos);
+        const uz = crz * sin + fz * d * (1 - cos);
+        const oLen = Math.hypot(ux, uy, uz);
+        if (oLen > 1e-5) return { x: ux / oLen, y: uy / oLen, z: uz / oLen };
+      }
+    }
+    return safeUp;
+  }
 
-  const tLen = Math.hypot(targetUp.x, targetUp.y, targetUp.z) || 1;
-  const tx = targetUp.x / tLen;
-  const ty = targetUp.y / tLen;
-  const tz = targetUp.z / tLen;
+  const cRawLen = Math.hypot(currentUp.x, currentUp.y, currentUp.z);
+  const tRawLen = Math.hypot(targetUp.x, targetUp.y, targetUp.z);
+  const cx = cRawLen > 1e-6 ? currentUp.x / cRawLen : 0;
+  const cy = cRawLen > 1e-6 ? currentUp.y / cRawLen : 1;
+  const cz = cRawLen > 1e-6 ? currentUp.z / cRawLen : 0;
+
+  const tx = tRawLen > 1e-6 ? targetUp.x / tRawLen : 0;
+  const ty = tRawLen > 1e-6 ? targetUp.y / tRawLen : 1;
+  const tz = tRawLen > 1e-6 ? targetUp.z / tRawLen : 0;
 
   const alpha = Math.max(0, Math.min(1, 1 - Math.exp(-rate * Math.max(0, dt))));
   const dot = Math.max(-1, Math.min(1, cx * tx + cy * ty + cz * tz));
@@ -102,13 +128,30 @@ export function computeStuntCameraUp(
     uy = ty;
     uz = tz;
   } else if (dot < -0.9999) {
-    // Antiparallel fallback: pick an orthogonal axis (prefer camera forward if given)
-    const ax = camFwd ? camFwd.x : Math.abs(cx) < 0.9 ? 1 : 0;
-    const ay = camFwd ? camFwd.y : Math.abs(cx) < 0.9 ? 0 : 1;
-    const az = camFwd ? camFwd.z : 0;
-    let rx = cy * az - cz * ay;
-    let ry = cz * ax - cx * az;
-    let rz = cx * ay - cy * ax;
+    // Antiparallel 180-deg flip: prefer camFwd when non-collinear with currentUp,
+    // otherwise fall back to a guaranteed non-collinear world axis so alpha=0.5 never returns zero.
+    let rx = 0;
+    let ry = 0;
+    let rz = 0;
+    if (camFwd) {
+      const fLen = Math.hypot(camFwd.x, camFwd.y, camFwd.z);
+      if (fLen > 1e-6) {
+        const fx = camFwd.x / fLen;
+        const fy = camFwd.y / fLen;
+        const fz = camFwd.z / fLen;
+        rx = cy * fz - cz * fy;
+        ry = cz * fx - cx * fz;
+        rz = cx * fy - cy * fx;
+      }
+    }
+    if (Math.hypot(rx, ry, rz) < 1e-4) {
+      const fbX = Math.abs(cx) < 0.85 ? 1 : 0;
+      const fbY = Math.abs(cx) < 0.85 ? 0 : 1;
+      const fbZ = 0;
+      rx = cy * fbZ - cz * fbY;
+      ry = cz * fbX - cx * fbZ;
+      rz = cx * fbY - cy * fbX;
+    }
     const rLen = Math.hypot(rx, ry, rz) || 1;
     rx /= rLen;
     ry /= rLen;
@@ -131,22 +174,25 @@ export function computeStuntCameraUp(
   }
 
   if (camFwd && Math.abs(bankAngle) > 1e-5) {
-    const fLen = Math.hypot(camFwd.x, camFwd.y, camFwd.z) || 1;
-    const fx = camFwd.x / fLen;
-    const fy = camFwd.y / fLen;
-    const fz = camFwd.z / fLen;
-    const cos = Math.cos(bankAngle);
-    const sin = Math.sin(bankAngle);
-    const d = fx * ux + fy * uy + fz * uz;
-    const crx = fy * uz - fz * uy;
-    const cry = fz * ux - fx * uz;
-    const crz = fx * uy - fy * ux;
-    ux = ux * cos + crx * sin + fx * d * (1 - cos);
-    uy = uy * cos + cry * sin + fy * d * (1 - cos);
-    uz = uz * cos + crz * sin + fz * d * (1 - cos);
+    const fLen = Math.hypot(camFwd.x, camFwd.y, camFwd.z);
+    if (fLen > 1e-6) {
+      const fx = camFwd.x / fLen;
+      const fy = camFwd.y / fLen;
+      const fz = camFwd.z / fLen;
+      const cos = Math.cos(bankAngle);
+      const sin = Math.sin(bankAngle);
+      const d = fx * ux + fy * uy + fz * uz;
+      const crx = fy * uz - fz * uy;
+      const cry = fz * ux - fx * uz;
+      const crz = fx * uy - fy * ux;
+      ux = ux * cos + crx * sin + fx * d * (1 - cos);
+      uy = uy * cos + cry * sin + fy * d * (1 - cos);
+      uz = uz * cos + crz * sin + fz * d * (1 - cos);
+    }
   }
 
-  const outLen = Math.hypot(ux, uy, uz) || 1;
+  const outLen = Math.hypot(ux, uy, uz);
+  if (outLen < 1e-6) return { x: 0, y: 1, z: 0 };
   return { x: ux / outLen, y: uy / outLen, z: uz / outLen };
 }
 
