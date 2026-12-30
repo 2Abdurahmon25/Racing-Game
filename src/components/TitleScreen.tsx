@@ -113,7 +113,7 @@ const V51_CHANGES = [
   'Surface-Relative Downforce Physics: Detects track normals along local -up, smoothly aligns pitch/roll on steep banks and inversions, applies speed-scaled artificial downforce above 45° or upside down, and detaches naturally below minimum speed.',
   'Boost Pads & Stunt-Aware Camera: Deterministic Boost Pads placed ahead of stunt entrances give forward impulse while keeping 3%/30% nitro lockout hysteresis, paired with shortest-arc gimbal-lock-free follow camera up-vector interpolation.',
   'v5.0 Engine & Feel: True fixed-timestep physics with impact hit-stop, handbrake drifting (Shift / RB / DRF), drift-to-earn nitro recharge, high-speed water hydroplaning, and analogue gamepad support.',
-  '24 Circuits & 360° Roundabouts: Complete drive-around roundabouts on every track, solid object collisions, deterministic route variants, and 25 customizable cars.',
+  '24 Circuits & 360° Roundabouts: Complete drive-around roundabouts on every track, solid object collisions, clean non-overlapping route variants, and 26 customizable cars including the flagship HYPERION ULTRA-X.',
 ];
 
 function getMapBiome(mp: MapConfig): MapBiomeGroup {
@@ -453,7 +453,7 @@ export function TitleScreen({
 
           <div className="rounded-full border border-white/12 bg-[#141a24]/75 px-3 py-0.5 font-display text-[9.5px] font-bold tracking-[0.12em] text-slate-300 uppercase backdrop-blur-sm">
             <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" />
-            {MAP_CATALOG.length} Circuits · 25 Cars
+            {MAP_CATALOG.length} Circuits · 26 Cars
           </div>
         </div>
       </div>
@@ -842,7 +842,7 @@ export function TitleScreen({
                 className="flex h-11 cursor-pointer items-center gap-2 rounded-lg border border-white/16 bg-[#202736]/85 px-4 font-display text-xs font-bold tracking-[0.08em] text-slate-100 uppercase transition hover:border-white/35 hover:bg-[#2a3446]"
               >
                 <Wrench className="h-4 w-4 text-slate-200" />
-                <span>Garage · 25 Cars</span>
+                <span>Garage · 26 Cars</span>
               </button>
               <button
                 type="button"

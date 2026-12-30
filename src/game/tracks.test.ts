@@ -176,3 +176,31 @@ test('v3.6 solid colliders block and bounce cars off trees and roundabout centra
   stepRace(state, track, { forward: true, backward: false, left: false, right: false, boost: false }, 0.016);
   assert.notEqual(player.surface, 'sand', '360° roundabout paved ring must count as road surface');
 });
+
+test('random route variants never roll switchback/hairpin/chaos or self-intersect across all 24 circuits', () => {
+  const seeds = [157, 257, 300, 412, 513, 624, 735, 846, 957, 1024, 2048, 3333, 4444, 5551, 5555];
+  const forbiddenModes = new Set(['switchback', 'hairpin', 'chaos']);
+  for (const seed of seeds) {
+    const info = describeRouteVariant(seed);
+    assert.ok(!forbiddenModes.has(info.mode), `Seed ${seed} rolled forbidden mode ${info.mode}`);
+  }
+
+  for (const cfg of MAP_CATALOG) {
+    for (const seed of seeds) {
+      const tr = buildTrack(cfg.id, 380, seed);
+      const n = tr.samples.length;
+      const minArcSkip = Math.max(24, Math.floor(n * 0.085));
+      for (let i = 0; i < n; i++) {
+        for (let j = i + minArcSkip; j < n; j++) {
+          const arcDist = Math.min(j - i, n - (j - i));
+          if (arcDist < minArcSkip) continue;
+          const d = Math.hypot(tr.samples[i].x - tr.samples[j].x, tr.samples[i].z - tr.samples[j].z);
+          assert.ok(
+            d >= tr.roadHalfWidth * 2.9,
+            `${cfg.id} seed=${seed} (${tr.variant.label}) overlapped at ${i}/${j}: dist=${d.toFixed(1)}m`,
+          );
+        }
+      }
+    }
+  }
+});

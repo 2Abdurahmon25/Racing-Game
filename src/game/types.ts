@@ -27,7 +27,9 @@ export type CarId =
   | 'bugatti'
   | 'koenigsegg'
   | 'pagani'
-  | 'valkyrie_amr';
+  | 'valkyrie_amr'
+  // Ultra Flagship Hypercar
+  | 'ultra';
 
 export type CarCategory = 'muscle' | 'rally' | 'track' | 'supercar' | 'hypercar' | 'raid' | 'proto';
 

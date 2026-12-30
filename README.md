@@ -1,7 +1,7 @@
 # Salmon Drift — v5.1
 
 A browser-based 3D drift-racing game built with **React 19 + TypeScript + Vite + Three.js (r188)**.
-Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds and modular **3D stunt sections**) with **25 customizable cars**, **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and an optional **Jolt Physics WebAssembly** backend.
+Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds and modular **3D stunt sections**) with **26 customizable cars** (including the flagship **HYPERION ULTRA-X**), **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and an optional **Jolt Physics WebAssembly** backend.
 
 ---
 

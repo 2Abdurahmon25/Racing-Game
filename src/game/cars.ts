@@ -204,7 +204,7 @@ export const PAINT_SWATCHES: PaintOption[] = [
 ];
 
 export const CAR_CATEGORIES: Array<{ id: CarCategory | 'all'; label: string }> = [
-  { id: 'all', label: 'All (25)' },
+  { id: 'all', label: 'All (26)' },
   { id: 'hypercar', label: 'Hypercars' },
   { id: 'supercar', label: 'Supercars' },
   { id: 'muscle', label: 'Muscle' },
@@ -1049,6 +1049,39 @@ export const CAR_CATALOG: CarSpec[] = [
     suspensionTravel: 0.62,
     engineProfile: 'proto',
   },
+  {
+    id: 'ultra',
+    name: 'HYPERION ULTRA-X',
+    category: 'hypercar',
+    classLabel: 'Ω ULTRA',
+    tagline: 'Carbon-Graphene Active-Aero Fusion Hypercar',
+    bodyStyle: 'prototype',
+    drivetrain: 'AWD',
+    massKg: 980,
+    unlockCost: 0,
+    unlockLevel: 1,
+    defaultColor: 0x112a52,
+    accentColor: 0x00f5ff,
+    caliperColor: 0xfacc15,
+    flameCoreColor: 0xe0f2fe,
+    flameOuterColor: 0x00e5ff,
+    speedStat: 100,
+    accelStat: 100,
+    handlingStat: 100,
+    nitroStat: 100,
+    maxSpeed: 46.5,
+    boostMaxSpeed: 72.0,
+    accel: 44.0,
+    boostAccel: 72.0,
+    brakingPower: 64.0,
+    turnRate: 2.95,
+    driftGrip: 5.85,
+    boostDrain: 18,
+    downforceCoef: 1.3,
+    offroadPenaltyResist: 0.55,
+    suspensionTravel: 0.68,
+    engineProfile: 'proto',
+  },
 ];
 
 export function getCarSpec(id: CarId): CarSpec {
@@ -1084,6 +1117,20 @@ export function createDefaultUpgrades(): CarUpgrades {
 
 export function createDefaultVisualConfig(carId: CarId): CarVisualConfig {
   const spec = getCarSpec(carId);
+  if (carId === 'ultra') {
+    return {
+      paintColor: spec.defaultColor,
+      paintFinish: 'gloss',
+      rimFinish: 'gold',
+      wheelStyle: 'aero-disc',
+      spoilerStyle: 'twin-blade',
+      liveryPattern: 'racing-stripe',
+      underglowColor: 0x00f5ff,
+      windowTint: 'blue-tint',
+      caliperColor: spec.caliperColor,
+      exhaustStyle: 'quad-sport',
+    };
+  }
   const wheelStyle: WheelStyle =
     spec.bodyStyle === 'hyper-ev' || spec.bodyStyle === 'openwheel'
       ? 'aero-disc'

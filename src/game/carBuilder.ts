@@ -971,7 +971,7 @@ export function buildForzaCar(
     metalness: 0.45,
     roughness: 0.22,
     emissive: spec.accentColor,
-    emissiveIntensity: isEv ? 0.52 : 0.22,
+    emissiveIntensity: carId === 'ultra' ? 0.95 : isEv ? 0.52 : 0.22,
   });
 
   // Calibrated automotive light materials (running DRL/tail, dynamic brake, left/right signals, reverse)
@@ -1569,6 +1569,94 @@ export function buildForzaCar(
     const scoop = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.17, 0.52, 10).rotateX(Math.PI / 2), carbonMat);
     scoop.position.set(0, 1.38, 0.22);
     body.add(fin, scoop);
+
+    if (carId === 'ultra') {
+      const goldMat = new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        metalness: 0.96,
+        roughness: 0.16,
+      });
+      // Illuminated plasma dorsal crest & roof airbox trim
+      const crestGlow = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.036, 1.6), accentMat);
+      crestGlow.position.set(0, 1.45, 1.62);
+      const scoopTrim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.018, 8, 18), accentMat);
+      scoopTrim.position.set(0, 1.38, -0.04);
+      body.add(crestGlow, scoopTrim);
+
+      // Sweeping twin flying buttresses with glowing cyan edges
+      for (const sx of [-1, 1]) {
+        const buttressCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(sx * 0.44, 1.24, 0.55),
+          new THREE.Vector3(sx * 0.62, 1.12, 1.45),
+          new THREE.Vector3(sx * 0.72, 0.94, 2.28),
+        ]);
+        const buttress = new THREE.Mesh(
+          new THREE.TubeGeometry(buttressCurve, 12, 0.068, 8, false),
+          paintMat,
+        );
+        const buttressGlow = new THREE.Mesh(
+          new THREE.TubeGeometry(buttressCurve, 12, 0.024, 6, false),
+          accentMat,
+        );
+        buttressGlow.position.y = 0.058;
+        body.add(buttress, buttressGlow);
+
+        // Twin-deck front dive-plane canards edged in glowing cyan
+        for (let ci = 0; ci < 2; ci++) {
+          const canard = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.026, 0.48), carbonMat);
+          canard.position.set(sx * 1.18, 0.34 + ci * 0.14, -2.18 + ci * 0.12);
+          canard.rotation.set(0.12, sx * -0.22, sx * -0.18);
+          const canardEdge = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.014, 0.04), accentMat);
+          canardEdge.position.set(sx * 1.18, 0.34 + ci * 0.14, -2.41 + ci * 0.12);
+          canardEdge.rotation.set(0.12, sx * -0.22, sx * -0.18);
+          body.add(canard, canardEdge);
+        }
+
+        // Illuminated side venturi aero blades along both lower flanks
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.028, 2.15), accentMat);
+        blade.position.set(sx * 1.16, 0.24, -0.02);
+        const goldStrip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.018, 1.9), goldMat);
+        goldStrip.position.set(sx * 1.15, 0.29, -0.02);
+        body.add(blade, goldStrip);
+
+        // Roof vortex generators
+        const vortex = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.075, 0.22), goldMat);
+        vortex.position.set(sx * 0.28, 1.32, 0.85);
+        body.add(vortex);
+
+        // Rear gold titanium vertical diffuser outer fins
+        const diffFin = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.28, 0.56), goldMat);
+        diffFin.position.set(sx * 0.96, 0.36, 2.66);
+        body.add(diffFin);
+      }
+
+      // Exposed glowing fusion reactor bay beneath smoked glass engine cover
+      const coreGlass = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.04, 1.18), glassMat);
+      coreGlass.position.set(0, 1.09, 1.48);
+      coreGlass.rotation.x = -0.14;
+      const coreCell = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.72), accentMat);
+      coreCell.position.set(0, 0.96, 1.48);
+      body.add(coreGlass, coreCell);
+      for (const rx of [-0.32, -0.16, 0.16, 0.32]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.12, 0.78), goldMat);
+        rib.position.set(rx, 0.98, 1.48);
+        body.add(rib);
+      }
+
+      // Full-width razor-thin glowing plasma halo front LED lightbar
+      const haloBar = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.032, 0.065), accentMat);
+      haloBar.position.set(0, 0.48, -2.72);
+      const splitterLip = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.024, 0.05), goldMat);
+      splitterLip.position.set(0, 0.21, -2.74);
+      body.add(haloBar, splitterLip);
+
+      // Rear central pulsing plasma rain light & gold trim bar
+      const rainBar = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.26, 0.07), accentMat);
+      rainBar.position.set(0, 0.56, 2.75);
+      const rearGoldBar = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.024, 0.055), goldMat);
+      rearGoldBar.position.set(0, 0.48, 2.74);
+      body.add(rainBar, rearGoldBar);
+    }
   }
   if (spec.bodyStyle === 'muscle') {
     const dome = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 1.32), paintMat);

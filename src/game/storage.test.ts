@@ -10,15 +10,16 @@ import {
   SAVE_VERSION,
 } from './storage/saveSchema';
 
-test('default save starts with all 25 cars unlocked, infinite credits, and valid schema version', () => {
+test('default save starts with all 26 cars unlocked, infinite credits, and valid schema version', () => {
   const save = createDefaultSaveData();
   assert.equal(save.version, SAVE_VERSION);
   assert.equal(save.level, 1);
   assert.equal(save.credits, INFINITE_CREDITS);
-  assert.equal(CAR_CATALOG.length, 25);
-  assert.equal(save.unlockedCars.length, 25);
+  assert.equal(CAR_CATALOG.length, 26);
+  assert.equal(save.unlockedCars.length, 26);
   assert.ok(save.unlockedCars.includes('apex'));
   assert.ok(save.unlockedCars.includes('valkyrie'));
+  assert.ok(save.unlockedCars.includes('ultra'));
   assert.equal(save.carConfigs.apex.upgrades.engine, 0);
   const mustangDef = createDefaultVisualConfig('mustang');
   assert.equal(save.carConfigs.mustang.visual.wheelStyle, mustangDef.wheelStyle);
@@ -48,7 +49,8 @@ test('v1 legacy save migrates cleanly to v2 preserving xp, selection, and unlock
   assert.equal(res.save.selectedMapId, 'obsidian-coast');
   assert.equal(res.save.carConfigs.strada.visual.paintColor, 0x1e6bff);
   assert.ok(res.save.unlockedCars.includes('valkyrie'));
-  assert.equal(res.save.unlockedCars.length, 25);
+  assert.ok(res.save.unlockedCars.includes('ultra'));
+  assert.equal(res.save.unlockedCars.length, 26);
 });
 
 test('legacy v2 save missing extended visual fields migrates cleanly without recovery', () => {
@@ -117,4 +119,23 @@ test('JSON export and import roundtrip validates and rejects corrupted payloads'
 
   const badJson = importSaveJson('{not valid json');
   assert.equal(badJson.ok, false);
+});
+
+test('Hyperion Ultra-X leads every core stat in CAR_CATALOG', () => {
+  const ultra = CAR_CATALOG.find((c) => c.id === 'ultra');
+  assert.ok(ultra, 'ultra car must exist in CAR_CATALOG');
+  assert.equal(ultra.speedStat, 100);
+  assert.equal(ultra.accelStat, 100);
+  assert.equal(ultra.handlingStat, 100);
+  assert.equal(ultra.nitroStat, 100);
+  for (const c of CAR_CATALOG) {
+    if (c.id === 'ultra') continue;
+    assert.ok(ultra.maxSpeed > c.maxSpeed, `ultra maxSpeed should beat ${c.id}`);
+    assert.ok(ultra.boostMaxSpeed > c.boostMaxSpeed, `ultra boostMaxSpeed should beat ${c.id}`);
+    assert.ok(ultra.accel > c.accel, `ultra accel should beat ${c.id}`);
+    assert.ok(ultra.boostAccel > c.boostAccel, `ultra boostAccel should beat ${c.id}`);
+    assert.ok(ultra.turnRate > c.turnRate, `ultra turnRate should beat ${c.id}`);
+    assert.ok(ultra.driftGrip > c.driftGrip, `ultra driftGrip should beat ${c.id}`);
+    assert.ok(ultra.boostDrain < c.boostDrain, `ultra boostDrain should beat ${c.id}`);
+  }
 });

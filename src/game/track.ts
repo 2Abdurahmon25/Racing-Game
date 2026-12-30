@@ -193,9 +193,6 @@ const VARIANT_MODES: RouteVariantMode[] = [
   'sweeper',
   'reverse',
   'split',
-  'hairpin',
-  'chaos',
-  'switchback',
 ];
 
 let routeSeedSeq = mulberry32(0x5a17d351);
@@ -240,6 +237,7 @@ function buildVariantControlPoints(
   baseCtrl: Vec2[],
   center: { x: number; z: number },
   variant: RouteVariantInfo,
+  strength = 1.0,
 ): Vec2[] {
   if (variant.mode === 'standard' || variant.seed === 0) {
     return baseCtrl;
@@ -249,13 +247,13 @@ function buildVariantControlPoints(
   const n = baseCtrl.length;
 
   // Global stretch / aspect variation so every random route has a genuinely fresh silhouette
-  const scaleX = 0.88 + rand() * 0.28;
-  const scaleZ = 0.88 + rand() * 0.28;
-  const twistAmp = (rand() - 0.5) * 0.34;
+  const scaleX = 1 + (0.91 + rand() * 0.2 - 1) * strength;
+  const scaleZ = 1 + (0.91 + rand() * 0.2 - 1) * strength;
+  const twistAmp = (rand() - 0.5) * 0.24 * strength;
   const phaseA = rand() * Math.PI * 2;
   const phaseB = rand() * Math.PI * 2;
-  const freqA = 2 + Math.floor(rand() * 3);
-  const freqB = 3 + Math.floor(rand() * 3);
+  const freqA = 2 + Math.floor(rand() * 2);
+  const freqB = 2 + Math.floor(rand() * 2);
 
   // Keep indices near start/finish (0, 1, n-1) anchored so the 6-car start grid stays crisp.
   const displaced: Vec2[] = baseCtrl.map((p, idx) => {
@@ -274,39 +272,27 @@ function buildVariantControlPoints(
     let tangShift = 0;
     if (variant.mode === 'sweeper') {
       const wave = Math.sin(frac * Math.PI * 2 * (freqA * 0.5) + phaseA);
-      radialShift = wave * (28 + rand() * 28) + (rand() - 0.5) * 18;
-      tangShift = (rand() - 0.5) * 24;
+      radialShift = wave * (22 + rand() * 20) + (rand() - 0.5) * 12;
+      tangShift = (rand() - 0.5) * 14;
     } else if (variant.mode === 'chicane') {
       const sign = idx % 2 === 0 ? 1 : -1;
-      radialShift = sign * (24 + rand() * 26) + Math.sin(frac * Math.PI * freqB + phaseB) * 16;
-      tangShift = (rand() - 0.5) * 22;
-    } else if (variant.mode === 'hairpin') {
-      const isPin = idx % 3 === 0;
-      radialShift = isPin ? -(34 + rand() * 24) : 26 + rand() * 30;
-      tangShift = (rand() - 0.5) * 28;
-    } else if (variant.mode === 'switchback') {
-      const zig = Math.sin(frac * Math.PI * 2 * freqA + phaseA) * 34;
-      const zag = Math.cos(frac * Math.PI * 2 * freqB + phaseB) * 22;
-      radialShift = zig + zag * 0.5;
-      tangShift = (idx % 2 === 0 ? 1 : -1) * (12 + rand() * 18);
-    } else if (variant.mode === 'chaos') {
-      // Super-random organic wild route with dramatic lobes & corners
-      const w1 = Math.sin(frac * Math.PI * 2 * freqA + phaseA) * 28;
-      const w2 = Math.cos(frac * Math.PI * 2 * freqB + phaseB) * 24;
-      radialShift = w1 + w2 + (rand() - 0.5) * 44;
-      tangShift = (rand() - 0.5) * 38;
+      radialShift = sign * (16 + rand() * 16) + Math.sin(frac * Math.PI * freqB + phaseB) * 12;
+      tangShift = (rand() - 0.5) * 12;
     } else if (variant.mode === 'split') {
       const lobe = idx < n * 0.5 ? 1 : -1;
-      radialShift = lobe * (24 + rand() * 34) * (rand() < 0.72 ? 1 : -0.75);
-      tangShift = (rand() - 0.5) * 28;
+      radialShift = lobe * (18 + rand() * 22);
+      tangShift = (rand() - 0.5) * 14;
     } else {
-      // Reverse mode adds bold fresh geometry so it feels like a brand-new circuit backwards
-      radialShift = (rand() - 0.5) * 42 + Math.sin(frac * Math.PI * freqA + phaseA) * 22;
-      tangShift = (rand() - 0.5) * 24;
+      // Reverse mode adds flowing fresh geometry so it feels crisp backwards
+      radialShift = (rand() - 0.5) * 26 + Math.sin(frac * Math.PI * freqA + phaseA) * 18;
+      tangShift = (rand() - 0.5) * 14;
     }
 
-    // Clamp radial pull so loop never collapses into its center or blows outside the terrain apron
-    const targetR = Math.max(78, Math.min(265, baseR + radialShift));
+    radialShift *= strength;
+    tangShift *= strength;
+
+    // Clamp radial pull so loop never collapses inward or overlaps opposite straights
+    const targetR = Math.max(84, Math.min(265, baseR + radialShift));
     const twistAngle = Math.sin(frac * Math.PI * 2) * twistAmp;
     const cosT = Math.cos(twistAngle);
     const sinT = Math.sin(twistAngle);
@@ -318,38 +304,65 @@ function buildVariantControlPoints(
     };
   });
 
-  // For hairpin/chaos/switchback inject 2-3 extra randomized S-bend control points for wild variety
-  const pts: Vec2[] = [];
-  for (let i = 0; i < displaced.length; i++) {
-    pts.push(displaced[i]);
-    if (
-      (variant.mode === 'chaos' || variant.mode === 'hairpin' || variant.mode === 'switchback') &&
-      i >= 2 &&
-      i < displaced.length - 2 &&
-      rand() < 0.36
-    ) {
-      const a = displaced[i];
-      const b = displaced[i + 1];
-      const mx = (a.x + b.x) * 0.5;
-      const mz = (a.z + b.z) * 0.5;
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const dLen = Math.hypot(dx, dz) || 1;
-      const px = -dz / dLen;
-      const pz = dx / dLen;
-      const swing = (rand() < 0.5 ? -1 : 1) * (20 + rand() * 24);
-      const candX = mx + px * swing;
-      const candZ = mz + pz * swing;
-      if (Math.hypot(candX - center.x, candZ - center.z) >= 72) {
-        pts.push({ x: candX, z: candZ });
-      }
+  if (variant.mode === 'reverse') {
+    return displaced.reverse();
+  }
+  return displaced;
+}
+
+function sampleClosedCatmullRom(ctrl: Vec2[], sampleCount: number): Vec2[] {
+  const n = ctrl.length;
+  const raw: Vec2[] = [];
+  for (let i = 0; i < sampleCount; i++) {
+    const u = (i / sampleCount) * n;
+    const seg = Math.floor(u) % n;
+    const t = u - Math.floor(u);
+    const p0 = ctrl[(seg - 1 + n) % n];
+    const p1 = ctrl[seg];
+    const p2 = ctrl[(seg + 1) % n];
+    const p3 = ctrl[(seg + 2) % n];
+    raw.push({
+      x: catmullRom(p0.x, p1.x, p2.x, p3.x, t),
+      z: catmullRom(p0.z, p1.z, p2.z, p3.z, t),
+    });
+  }
+  return raw;
+}
+
+/**
+ * Verifies a closed track spline has no self-intersections, overlapping parallel
+ * corridors, or razor-sharp hairpin folds that cause guardrails/barriers to cut
+ * across the drivable lane.
+ */
+function hasCleanSplineGeometry(raw: Vec2[], minCenterClearance: number): boolean {
+  const n = raw.length;
+  const minClearSq = minCenterClearance * minCenterClearance;
+  const minArcSkip = Math.max(24, Math.floor(n * 0.085));
+
+  for (let i = 0; i < n; i++) {
+    const p = raw[i];
+    const prev = raw[(i - 2 + n) % n];
+    const next = raw[(i + 2) % n];
+    const v1x = p.x - prev.x;
+    const v1z = p.z - prev.z;
+    const v2x = next.x - p.x;
+    const v2z = next.z - p.z;
+    const l1 = Math.hypot(v1x, v1z);
+    const l2 = Math.hypot(v2x, v2z);
+    if (l1 > 1e-4 && l2 > 1e-4) {
+      const cosTurn = (v1x * v2x + v1z * v2z) / (l1 * l2);
+      if (cosTurn < 0.15) return false;
+    }
+
+    for (let j = i + minArcSkip; j < n; j++) {
+      const arcDist = Math.min(j - i, n - (j - i));
+      if (arcDist < minArcSkip) continue;
+      const dx = p.x - raw[j].x;
+      const dz = p.z - raw[j].z;
+      if (dx * dx + dz * dz < minClearSq) return false;
     }
   }
-
-  if (variant.mode === 'reverse') {
-    return pts.reverse();
-  }
-  return pts;
+  return true;
 }
 
 function buildVariantRivers(
@@ -511,24 +524,20 @@ export function buildTrack(
 ): TrackData {
   const mapConfig = getMapConfig(mapId);
   const variant = describeRouteVariant(variantSeed);
-  const ctrl = buildVariantControlPoints(mapConfig.controlPoints, mapConfig.center, variant);
-  const n = ctrl.length;
-  const raw: Vec2[] = [];
-
-  for (let i = 0; i < sampleCount; i++) {
-    const u = (i / sampleCount) * n;
-    const seg = Math.floor(u) % n;
-    const t = u - Math.floor(u);
-
-    const p0 = ctrl[(seg - 1 + n) % n];
-    const p1 = ctrl[seg];
-    const p2 = ctrl[(seg + 1) % n];
-    const p3 = ctrl[(seg + 2) % n];
-
-    raw.push({
-      x: catmullRom(p0.x, p1.x, p2.x, p3.x, t),
-      z: catmullRom(p0.z, p1.z, p2.z, p3.z, t),
-    });
+  const minClearance = ROAD_HALF_WIDTH * 3.1;
+  let raw: Vec2[] = [];
+  if (variant.mode === 'standard' || variant.seed === 0) {
+    raw = sampleClosedCatmullRom(mapConfig.controlPoints, sampleCount);
+  } else {
+    const dampingSteps = [1.0, 0.72, 0.45, 0.22, 0.0];
+    for (const s of dampingSteps) {
+      const ctrl = buildVariantControlPoints(mapConfig.controlPoints, mapConfig.center, variant, s);
+      const candidate = sampleClosedCatmullRom(ctrl, sampleCount);
+      if (s === 0 || hasCleanSplineGeometry(candidate, minClearance)) {
+        raw = candidate;
+        break;
+      }
+    }
   }
 
   let startIdx = 0;
