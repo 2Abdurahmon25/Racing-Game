@@ -95,6 +95,33 @@ export interface RouteVariantInfo {
   label: string;
 }
 
+export type StuntPieceKind =
+  | 'loop'
+  | 'corkscrew'
+  | 'banked-wall'
+  | 'half-pipe'
+  | 'twisted-ribbon'
+  | 'gap-jump';
+
+export interface StuntPieceBlueprint {
+  kind: StuntPieceKind;
+  rel: number;         // normalized start progress 0..1 along circuit
+  length: number;      // arc length along track in world units
+  radius?: number;     // loop/corkscrew radius or curve scale
+  height?: number;     // peak height (gap jump / loop / twisted ribbon)
+  bankDeg?: number;    // target bank angle in degrees (75..110 for banked-wall)
+  latOffset?: number;  // horizontal exit offset for loop-de-loop non-self-intersection
+  segments?: number;   // high-segment procedural resolution override
+  addBoostPad?: boolean; // auto-place boost pad before entry (default true for loop/corkscrew/gap-jump)
+}
+
+export interface BoostPadBlueprint {
+  rel: number;         // normalized progress 0..1 along circuit
+  lateral?: number;    // lateral offset from centerline (defaults to 0)
+  width?: number;
+  length?: number;
+}
+
 export type SurfaceType =
   | 'tarmac'
   | 'damp-asphalt'

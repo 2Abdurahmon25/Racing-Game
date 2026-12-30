@@ -31,7 +31,7 @@ export class ErrorBoundary extends React.Component<
         <div className="flex min-h-screen w-full items-center justify-center bg-[#090d16] p-6 text-slate-100">
           <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900/90 p-6 shadow-2xl">
             <p className="text-xs font-bold tracking-[0.2em] text-amber-400 uppercase">
-              Salmon Drift v5.0
+              Salmon Drift v5.1
             </p>
             <h1 className="font-display mt-1 text-2xl font-bold text-white">
               Something went wrong

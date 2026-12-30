@@ -93,10 +93,12 @@ import {
   clampCameraSettings,
   clampPhotoFov,
   clampReplaySpeed,
+  computeStuntCameraUp,
   isCloseCameraPreset,
   lerpAngle,
   nextChaseCameraPreset,
 } from './engine/cameraController';
+import { buildStuntWorld, StuntWorldHandles } from './stuntBuilder';
 import {
   DEBRIS_POOL_SIZE,
   DebrisChunk,
@@ -159,6 +161,8 @@ export interface MinimapTrackData {
   routeVariantLabel?: string;
   totalLengthKm?: number;
   elevationProfile?: number[];
+  stunts?: Array<{ x: number; z: number; kind: string }>;
+  boostPads?: Array<{ x: number; z: number }>;
 }
 
 export interface MinimapRacerDot {
@@ -299,6 +303,7 @@ export class DesertRaceEngine {
   private devTools: DevToolsHandle | null = null;
   private physicsBackend: PhysicsBackend = createPhysicsBackend('standard');
   private physicsBackendKind: PhysicsBackendKind = 'standard';
+  private stuntWorld: StuntWorldHandles | null = null;
   private fogDensityScale = 1.0;
   private fogCamera: THREE.PerspectiveCamera;
   private fogRT: THREE.WebGLRenderTarget;
@@ -490,6 +495,11 @@ export class DesertRaceEngine {
   private camLook = new THREE.Vector3(0, 1.4, -6);
   private smoothedCamYaw = 0;
   private camBankAngle = 0;
+  private camUpVec = { x: 0, y: 1, z: 0 };
+  private _stuntUp = new THREE.Vector3(0, 1, 0);
+  private _stuntNormal = new THREE.Vector3(0, 1, 0);
+  private _stuntAlignQ = new THREE.Quaternion();
+  private _stuntYawQ = new THREE.Quaternion();
 
   // Interactive 3D Garage Orbit state (2.38 rad = front-three-quarter hero showcase view!)
   private garageCameraPreset: GarageCameraPreset = 'hero';
@@ -1014,7 +1024,9 @@ export class DesertRaceEngine {
 
     (this.apronMesh.material as THREE.MeshStandardMaterial).color.setHex(cfg.apronColor);
     this.apronMesh.position.set(cfg.center.x, -2.6, cfg.center.z);
+    this.stuntWorld = null;
     this.physicsBackend.loadTrackColliders(this.track.solidColliders, 0);
+    this.stuntWorld = buildStuntWorld(this.track, this.worldGroup, this.isSoftwareGl);
 
     this.blockadeMeshes = buildTrackAndRiverWorld(
       this.track,
@@ -1848,6 +1860,8 @@ export class DesertRaceEngine {
       routeVariantLabel: this.track.variant.label,
       totalLengthKm: Number((this.track.totalLength / 1000).toFixed(2)),
       elevationProfile,
+      stunts: this.track.stunts.map((st) => ({ x: st.centerX, z: st.centerZ, kind: st.kind })),
+      boostPads: this.track.boostPads.map((bp) => ({ x: bp.x, z: bp.z })),
     };
   }
 
@@ -2357,13 +2371,25 @@ export class DesertRaceEngine {
 
       if (inGarage && r.isPlayer) {
         rig.root.position.set(0, this.garageStage.deckY, 0);
+        rig.root.quaternion.identity();
         rig.root.rotation.y = this.garageAutoSpinAngle;
         rig.body.rotation.z = 0;
         rig.body.rotation.x = 0;
         rig.body.position.y = 0;
       } else {
-        rig.root.position.set(pose.x, 0, pose.z);
-        rig.root.rotation.y = pose.yaw;
+        const poseY = replaySample ? 0 : (r.y ?? 0);
+        rig.root.position.set(pose.x, poseY, pose.z);
+        const snx = replaySample ? 0 : (r.surfaceNormalX ?? 0);
+        const sny = replaySample ? 1 : (r.surfaceNormalY ?? 1);
+        const snz = replaySample ? 0 : (r.surfaceNormalZ ?? 0);
+        if (sny < 0.999) {
+          this._stuntNormal.set(snx, sny, snz).normalize();
+          this._stuntAlignQ.setFromUnitVectors(this._stuntUp, this._stuntNormal);
+          this._stuntYawQ.setFromAxisAngle(this._stuntUp, pose.yaw);
+          rig.root.quaternion.copy(this._stuntAlignQ).multiply(this._stuntYawQ);
+        } else {
+          rig.root.quaternion.setFromAxisAngle(this._stuntUp, pose.yaw);
+        }
         rig.body.rotation.z = pose.bodyRoll;
         rig.body.rotation.x = pose.bodyPitch;
         // True suspension travel + water plunge offset
@@ -2733,16 +2759,35 @@ export class DesertRaceEngine {
           this.gearShiftKick * 0.65;
         const camH = (isFar ? 5.65 : 4.65) - speedNorm * 0.35 + (p.inWater ? 0.25 : 0);
 
-        this._desiredPos.set(
-          p.x - fx * dist + nx * driftSwing,
-          camH,
-          p.z - fz * dist + nz * driftSwing,
-        );
-        this._desiredLook.set(
-          p.x + fx * (15 + speedNorm * 2.5) - nx * driftSwing * 0.22,
-          1.72,
-          p.z + fz * (15 + speedNorm * 2.5) - nz * driftSwing * 0.22,
-        );
+        const py = p.y ?? 0;
+        const upX = p.surfaceNormalX ?? 0;
+        const upY = p.surfaceNormalY ?? 1;
+        const upZ = p.surfaceNormalZ ?? 0;
+        const onSteepStunt = upY < 0.85 || py > 1.5;
+
+        if (onSteepStunt) {
+          this._desiredPos.set(
+            p.x - fx * dist + nx * driftSwing + upX * camH,
+            py + upY * camH,
+            p.z - fz * dist + nz * driftSwing + upZ * camH,
+          );
+          this._desiredLook.set(
+            p.x + fx * (15 + speedNorm * 2.5) + upX * 1.4,
+            py + upY * 1.4,
+            p.z + fz * (15 + speedNorm * 2.5) + upZ * 1.4,
+          );
+        } else {
+          this._desiredPos.set(
+            p.x - fx * dist + nx * driftSwing,
+            py + camH,
+            p.z - fz * dist + nz * driftSwing,
+          );
+          this._desiredLook.set(
+            p.x + fx * (15 + speedNorm * 2.5) - nx * driftSwing * 0.22,
+            py + 1.72,
+            p.z + fz * (15 + speedNorm * 2.5) - nz * driftSwing * 0.22,
+          );
+        }
 
         const desiredBank = THREE.MathUtils.clamp(-p.driftAngle * 0.095 - p.steerAngle * 0.045 * speedNorm, -0.09, 0.09);
         this.camBankAngle += (desiredBank - this.camBankAngle) * (1 - Math.exp(-6.5 * dt));
@@ -2752,6 +2797,7 @@ export class DesertRaceEngine {
           baseFovOffset +
           Math.min(1, speedNorm) * 6.5 +
           surgeFov +
+          ((p.boostPadTimer ?? 0) > 0 ? 7.5 : 0) +
           Math.min(3.5, Math.abs(p.driftAngle) * 5.0) +
           this.gearShiftKick * 2.8;
       }
@@ -2762,12 +2808,13 @@ export class DesertRaceEngine {
     this.camPos.lerp(this._desiredPos, alpha);
     this.camLook.lerp(this._desiredLook, alpha);
 
-    // Clamp above ground surface (allow low bumper/cockpit & garage interior cam inside cabin!)
+    // Clamp above ground surface (allow low bumper/cockpit, garage interior, and inverted/stunt paths!)
     const isLowView =
       (this.state.phase === 'playing' &&
         (this.chaseCameraPreset === 'bumper' || this.chaseCameraPreset === 'cockpit')) ||
       (this.state.phase === 'garage' && this.garageCameraPreset === 'interior');
-    const minCamY = isLowView ? 0.55 : 1.75;
+    const isStuntActive = Boolean(p.onStuntKind) || (p.y ?? 0) > 1.2 || (p.surfaceNormalY ?? 1) < 0.85;
+    const minCamY = isStuntActive ? -200 : isLowView ? 0.55 : 1.75;
     if (this.camPos.y < minCamY) this.camPos.y = minCamY;
 
     // Technique #2: Texel-snapped shadow caching — only re-render shadow map when moving meaningfully
@@ -2811,9 +2858,26 @@ export class DesertRaceEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // Apply banking roll cleanly around the active forward look vector regardless of track heading
+    // Gimbal-lock-free stunt-aware up-vector tracking vehicle local normal + banking roll
     const camFwd = this._desiredLook.copy(this.camLook).sub(this.camera.position).normalize();
-    this.camera.up.set(0, 1, 0).applyAxisAngle(camFwd, this.camBankAngle);
+    const targetUpVec =
+      this.state.phase === 'playing' && !this.rearViewHeld
+        ? { x: p.surfaceNormalX ?? 0, y: p.surfaceNormalY ?? 1, z: p.surfaceNormalZ ?? 0 }
+        : { x: 0, y: 1, z: 0 };
+    const nextUp = computeStuntCameraUp(
+      this.camUpVec,
+      targetUpVec,
+      dt,
+      8.0,
+      0,
+    );
+    this.camUpVec = nextUp;
+    const bankedUp = computeStuntCameraUp(nextUp, nextUp, 1, 100, this.camBankAngle, {
+      x: camFwd.x,
+      y: camFwd.y,
+      z: camFwd.z,
+    });
+    this.camera.up.set(bankedUp.x, bankedUp.y, bankedUp.z);
     this.camera.lookAt(this.camLook);
 
     // Keep volumetric sand-fog layers smoothly tracking around camera XZ
@@ -3106,6 +3170,7 @@ export class DesertRaceEngine {
         driftLost: false,
         finishedRace: false,
         boostActive: false,
+        boostPadTriggered: false,
         destroyedBlockades: [] as number[],
         destroyedObstacles: [] as number[],
         destructionHits: [] as Array<{ x: number; z: number; kind: 'blockade' | 'rock' | 'car'; intensity: number; vx?: number; vz?: number }>,
@@ -3128,6 +3193,7 @@ export class DesertRaceEngine {
         ev.driftBanked += subEv.driftBanked;
         ev.driftLost = ev.driftLost || subEv.driftLost;
         ev.boostActive = ev.boostActive || subEv.boostActive;
+        ev.boostPadTriggered = ev.boostPadTriggered || Boolean(subEv.boostPadTriggered);
         for (const bid of subEv.destroyedBlockades) ev.destroyedBlockades.push(bid);
         for (const oid of subEv.destroyedObstacles) ev.destroyedObstacles.push(oid);
         for (const dh of subEv.destructionHits) ev.destructionHits.push(dh);
@@ -3161,6 +3227,11 @@ export class DesertRaceEngine {
       if (ev.gearShiftUp) {
         this.gearShiftKick = 1.0;
         this.sound.playGearShift();
+      }
+      if (ev.boostPadTriggered) {
+        this.gearShiftKick = Math.max(this.gearShiftKick, 1.0);
+        this.sound.playBoostPad();
+        this.spawnSparkBurst(p.x, (p.y ?? 0) + 0.45, p.z, 14, p.vx, p.vz);
       }
 
       for (const blkId of ev.destroyedBlockades) {
@@ -3680,6 +3751,7 @@ export class DesertRaceEngine {
     }
 
 
+    this.stuntWorld?.updateBoostPads(timeSec);
     this.devTools?.update();
     if (this.physicsBackendKind === 'jolt-wasm' && this.physicsBackend.isReady()) {
       for (const r of this.state.racers) {
@@ -3687,7 +3759,7 @@ export class DesertRaceEngine {
         this.physicsBackend.syncVehicleBody({
           id: r.id,
           x: r.x,
-          y: 0,
+          y: r.y ?? 0,
           z: r.z,
           yaw: r.yaw,
           vx: rf.fx * r.speed,

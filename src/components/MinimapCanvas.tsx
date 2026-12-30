@@ -102,6 +102,27 @@ function renderStaticTrackLayer(
     ctx.setLineDash([]);
   }
 
+  if (trackData.stunts && trackData.stunts.length > 0) {
+    for (const st of trackData.stunts) {
+      const sx = toX(st.x);
+      const sy = toY(st.z);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = st.kind === 'twisted-ribbon' ? 'rgba(192, 132, 252, 0.85)' : 'rgba(56, 189, 248, 0.85)';
+      ctx.fill();
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.stroke();
+    }
+  }
+
+  if (trackData.boostPads && trackData.boostPads.length > 0) {
+    for (const bp of trackData.boostPads) {
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.95)';
+      ctx.fillRect(toX(bp.x) - 2.2, toY(bp.z) - 2.2, 4.4, 4.4);
+    }
+  }
+
   if (trackData.mainLoop.length > 1) {
     const s0 = trackData.mainLoop[0];
     ctx.fillStyle = '#ffffff';

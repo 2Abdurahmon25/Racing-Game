@@ -108,11 +108,11 @@ const BIOME_FILTERS: Array<{ id: MapBiomeGroup | 'all'; label: string }> = [
   { id: 'urban', label: 'Indust.' },
 ];
 
-const V50_CHANGES = [
-  'v5.0 Engine & Feel Update: True fixed-timestep physics with impact hit-stop, handbrake drifting (Shift / RB / DRF), drift-to-earn nitro recharge, high-speed water hydroplaning, and analogue gamepad support with configurable deadzones.',
-  'Smarter Audio & Feedback: Procedural Web Audio engine with RPM-based pitch shifting, dual-band tire squeal, spatial pass-by sound, off-track/wrong-way HUD alerts, rear-view camera (hold V), and Sprint Race Gold/Silver/Bronze medals.',
-  'Performance & Resilience: Cached offscreen track minimap with DPR scaling, 60 Hz adaptive quality recovery, extended material deduplication, WebGL context-loss recovery, packed 10-minute replay buffer, and save-version safety checks.',
-  'Accessibility & Controls: Focus-trapped dialogs with keyboard shortcuts, coarse-pointer touch controls with handbrake button, readable typography, and automatic error recovery.',
+const V51_CHANGES = [
+  'v5.1 Modular 3D Stunt Tracks: Added Loop-de-Loops (with horizontal entry/exit offset), Corkscrews, Banked Wall Rides (75°–110°), Half-Pipes, Twisted Ribbons (180° inverted road), and Gap Jumps across 7 featured circuits with raised guardrails and instanced pylons.',
+  'Surface-Relative Downforce Physics: Detects track normals along local -up, smoothly aligns pitch/roll on steep banks and inversions, applies speed-scaled artificial downforce above 45° or upside down, and detaches naturally below minimum speed.',
+  'Boost Pads & Stunt-Aware Camera: Deterministic Boost Pads placed ahead of stunt entrances give forward impulse while keeping 3%/30% nitro lockout hysteresis, paired with shortest-arc gimbal-lock-free follow camera up-vector interpolation.',
+  'v5.0 Engine & Feel: True fixed-timestep physics with impact hit-stop, handbrake drifting (Shift / RB / DRF), drift-to-earn nitro recharge, high-speed water hydroplaning, and analogue gamepad support.',
   '24 Circuits & 360° Roundabouts: Complete drive-around roundabouts on every track, solid object collisions, deterministic route variants, and 25 customizable cars.',
 ];
 
@@ -401,7 +401,7 @@ export function TitleScreen({
               className="pointer-events-auto flex cursor-pointer items-center gap-1 rounded-md border border-orange-400/50 bg-orange-500/20 px-2.5 py-1 font-display text-[11px] font-extrabold tracking-[0.14em] text-orange-300 uppercase backdrop-blur-md transition hover:border-orange-300 hover:bg-orange-500/30"
             >
               <Sparkles className="h-3 w-3" />
-              <span>V4.5</span>
+              <span>V5.1</span>
             </button>
           </div>
           <p className="hud-shadow mt-1.5 flex items-center gap-1.5 truncate text-[11px] font-semibold tracking-[0.12em] text-slate-200/95 uppercase sm:text-xs">
@@ -875,13 +875,13 @@ export function TitleScreen({
         </p>
       </div>
 
-      {/* v5.0 Changelog Modal */}
+      {/* v5.1 Changelog Modal */}
       {showChangelog && (
         <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Salmon Drift v5.0 Changes"
+            aria-label="Salmon Drift v5.1 Changes"
             className="glass-panel-strong animate-glass-in flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-hidden rounded-2xl p-5 select-text sm:p-6"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -890,7 +890,7 @@ export function TitleScreen({
                   Release Notes
                 </span>
                 <h2 className="font-display mt-0.5 text-2xl font-bold text-white">
-                  Salmon Drift v5.0
+                  Salmon Drift v5.1
                 </h2>
               </div>
               <button
@@ -904,7 +904,7 @@ export function TitleScreen({
               </button>
             </div>
             <ul className="glass-scroll space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed text-slate-200 sm:text-sm">
-              {V50_CHANGES.map((item, idx) => {
+              {V51_CHANGES.map((item, idx) => {
                 const [lead, ...rest] = item.split(':');
                 return (
                   <li key={idx} className="rounded-xl border border-white/8 bg-white/4 px-3.5 py-2.5">

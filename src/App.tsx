@@ -801,6 +801,7 @@ export default function App() {
     engine.setKeyBindings(prefsRef.current.keyBindings);
     engine.setGraphicsQuality(prefsRef.current.ui.graphicsQuality ?? 'auto');
     void engine.setPhysicsBackend(prefsRef.current.ui.physicsBackend ?? 'standard');
+    void engine.setPhysicsBackend(prefsRef.current.ui.physicsBackend ?? 'standard');
 
     engineRef.current = engine;
     const initMinimap = engine.getTrackMinimapData();

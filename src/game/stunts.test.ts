@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { computeStuntCameraUp } from './engine/cameraController';
+import { mulberry32 } from './engine/rng';
+import { MAP_CATALOG } from './maps';
+import { TUNING } from './physics/tuning';
+import {
+  BOOST_CUTOFF_THRESHOLD,
+  BOOST_REARM_THRESHOLD,
+  computeSurfaceRelativePhysics,
+} from './physics/vehiclePhysics';
+import { VALID_MAP_IDS } from './storage/saveSchema';
+import {
+  buildStuntCollisionTriangles,
+  buildStuntPieceFrames,
+  findNearestBoostPad,
+  rotateAroundAxis,
+  sampleStuntSurface,
+  type TrackBaseSampler,
+} from './stunts';
+import { buildTrack } from './track';
+import type { StuntPieceKind } from './types';
+
+function makeStraightCircleSampler(totalLength = 900, roadHalfWidth = 10): TrackBaseSampler {
+  const radius = totalLength / (Math.PI * 2);
+  const wrapS = (s: number) => ((s % totalLength) + totalLength) % totalLength;
+  return {
+    totalLength,
+    roadHalfWidth,
+    wrapS,
+    sampleAt(s: number) {
+      const ws = wrapS(s);
+      const angle = (ws / totalLength) * Math.PI * 2;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const tx = -Math.sin(angle);
+      const tz = Math.cos(angle);
+      const nx = -tz;
+      const nz = tx;
+      return { x, z, tx, tz, nx, nz, s: ws };
+    },
+  };
+}
+
+test('rotateAroundAxis preserves vector length and handles cardinal rotations', () => {
+  const [rx, ry, rz] = rotateAroundAxis(0, 1, 0, 1, 0, 0, Math.PI * 0.5);
+  assert.ok(Math.abs(rx) < 1e-6);
+  assert.ok(Math.abs(ry) < 1e-6);
+  assert.ok(Math.abs(rz - 1) < 1e-6);
+  const [ux, uy, uz] = rotateAroundAxis(0.3, 0.7, -0.5, 0, 1, 0, 1.23);
+  const lenBefore = Math.hypot(0.3, 0.7, -0.5);
+  const lenAfter = Math.hypot(ux, uy, uz);
+  assert.ok(Math.abs(lenBefore - lenAfter) < 1e-6);
+});
+
+test('all 6 stunt piece kinds produce finite orthonormal frames and collision triangles', () => {
+  const kinds: StuntPieceKind[] = [
+    'loop',
+    'corkscrew',
+    'banked-wall',
+    'half-pipe',
+    'twisted-ribbon',
+    'gap-jump',
+  ];
+  const sampler = makeStraightCircleSampler(1000, 10);
+
+  for (const kind of kinds) {
+    const piece = buildStuntPieceFrames(
+      {
+        kind,
+        rel: 0.25,
+        length: 110,
+        bankDeg: kind === 'banked-wall' ? 95 : undefined,
+        radius: kind === 'loop' ? 18 : undefined,
+        height: kind === 'half-pipe' ? 4.2 : undefined,
+      },
+      sampler,
+      mulberry32(0x123456),
+    );
+
+    assert.ok(piece.frames.length >= 24, `${kind} should have high-segment frames`);
+    for (const f of piece.frames) {
+      for (const v of [f.x, f.y, f.z, f.tx, f.ty, f.tz, f.rx, f.ry, f.rz, f.ux, f.uy, f.uz]) {
+        assert.ok(Number.isFinite(v), `${kind} frame value must be finite`);
+      }
+      const tLen = Math.hypot(f.tx, f.ty, f.tz);
+      const uLen = Math.hypot(f.ux, f.uy, f.uz);
+      const rLen = Math.hypot(f.rx, f.ry, f.rz);
+      assert.ok(Math.abs(tLen - 1) < 1e-2, `${kind} tangent should be unit length`);
+      assert.ok(Math.abs(uLen - 1) < 1e-2, `${kind} up should be unit length`);
+      assert.ok(Math.abs(rLen - 1) < 1e-2, `${kind} right should be unit length`);
+    }
+
+    const tris = buildStuntCollisionTriangles([piece]);
+    assert.ok(tris.length > 0 && tris.length % 9 === 0, `${kind} collision tris must be valid`);
+    for (let i = 0; i < tris.length; i++) {
+      assert.ok(Number.isFinite(tris[i]), `${kind} collision vertex must be finite`);
+    }
+  }
+});
+
+test('loop-de-loop offsets entry and exit horizontally to prevent self-intersection', () => {
+  const sampler = makeStraightCircleSampler(1000, 10);
+  const loop = buildStuntPieceFrames(
+    { kind: 'loop', rel: 0.2, length: 120, radius: 19 },
+    sampler,
+    mulberry32(42),
+  );
+
+  // Compare points near bottom entry (lu ~ 0) and bottom exit (lu ~ 1) of the 360° loop
+  const entry = loop.frames[Math.floor(loop.frames.length * 0.16)];
+  const exit = loop.frames[Math.floor(loop.frames.length * 0.84)];
+  const sep = Math.hypot(exit.x - entry.x, exit.z - entry.z);
+  assert.ok(sep > 8, `Expected entry/exit horizontal separation > 8m, got ${sep.toFixed(2)}m`);
+
+  // Mid-point of loop should be inverted (uy < -0.5)
+  const apex = loop.frames[Math.floor(loop.frames.length * 0.5)];
+  assert.ok(apex.uy < -0.5, `Expected inverted apex normal (uy < -0.5), got ${apex.uy.toFixed(2)}`);
+});
+
+test('buildTrack produces deterministic stunts and boost pads across rebuilds', () => {
+  const a = buildTrack('lego-brick-town', 380, 0);
+  const b = buildTrack('lego-brick-town', 380, 0);
+
+  assert.equal(a.stunts.length, b.stunts.length);
+  assert.ok(a.stunts.length >= 2, 'lego-brick-town should feature at least 2 stunt pieces');
+  assert.equal(a.boostPads.length, b.boostPads.length);
+  assert.ok(a.boostPads.length >= 1, 'lego-brick-town should have auto-placed boost pads');
+
+  for (let i = 0; i < a.stunts.length; i++) {
+    assert.equal(a.stunts[i].kind, b.stunts[i].kind);
+    assert.equal(a.stunts[i].frames.length, b.stunts[i].frames.length);
+    assert.equal(a.stunts[i].frames[10].x, b.stunts[i].frames[10].x);
+    assert.equal(a.stunts[i].frames[10].y, b.stunts[i].frames[10].y);
+    assert.equal(a.stunts[i].frames[10].z, b.stunts[i].frames[10].z);
+  }
+
+  // Sampling halfway through the first stunt (loop) should detect it
+  const st0 = a.stunts[0];
+  const midS = (st0.startS + st0.length * 0.5) % a.totalLength;
+  const fMid = st0.frames[Math.floor(st0.frames.length * 0.5)];
+  const sample = sampleStuntSurface(a.stunts, a.totalLength, midS, fMid.x, fMid.y, fMid.z);
+  assert.ok(sample && sample.onStunt);
+  assert.equal(sample.kind, st0.kind);
+});
+
+test('computeSurfaceRelativePhysics glues at high speed, detaches at low speed, and releases on gaps', () => {
+  const invertedNormal = { x: 0, y: -1, z: 0 };
+
+  const fastInverted = computeSurfaceRelativePhysics({
+    speed: TUNING.stunt.invertedStickSpeed * 1.4,
+    surfaceNormal: invertedNormal,
+    isGap: false,
+    boostPadActive: false,
+    dt: 1 / 60,
+  });
+  assert.equal(fastInverted.staysGlued, true);
+  assert.ok(fastInverted.normalAccel > 0);
+  assert.ok(fastInverted.tiltAngleDeg > 170);
+
+  const slowInverted = computeSurfaceRelativePhysics({
+    speed: 6,
+    surfaceNormal: invertedNormal,
+    isGap: false,
+    boostPadActive: false,
+    dt: 1 / 60,
+  });
+  assert.equal(slowInverted.staysGlued, false);
+  assert.equal(slowInverted.detachedDueToLowSpeed, true);
+  assert.ok(slowInverted.normalAccel < 0);
+
+  const gapState = computeSurfaceRelativePhysics({
+    speed: 60,
+    surfaceNormal: { x: 0, y: 1, z: 0 },
+    isGap: true,
+    boostPadActive: true,
+    dt: 1 / 60,
+  });
+  assert.equal(gapState.staysGlued, false);
+  assert.equal(gapState.detachedDueToLowSpeed, false);
+  assert.ok(gapState.normalAccel < 0);
+});
+
+test('boost pad detection and nitro lockout hysteresis invariants hold', () => {
+  const track = buildTrack('toy-block-canyon', 380, 0);
+  const pad = track.boostPads[0];
+  assert.ok(pad, 'toy-block-canyon should have a boost pad');
+
+  const hit = findNearestBoostPad(track.boostPads, pad.x, pad.z, pad.y);
+  assert.ok(hit && hit.id === pad.id);
+
+  const tooHigh = findNearestBoostPad(track.boostPads, pad.x, pad.z, pad.y + 12);
+  assert.equal(tooHigh, null);
+
+  const farAway = findNearestBoostPad(track.boostPads, pad.x + 500, pad.z + 500, 0);
+  assert.equal(farAway, null);
+
+  assert.equal(BOOST_CUTOFF_THRESHOLD, 3);
+  assert.equal(BOOST_REARM_THRESHOLD, 30);
+});
+
+test('computeStuntCameraUp interpolates shortest arc through 90° and 180° without NaN or gimbal lock', () => {
+  let up = { x: 0, y: 1, z: 0 };
+  const targets = [
+    { x: 1, y: 0, z: 0 },
+    { x: 0, y: -1, z: 0 },
+    { x: -1, y: 0, z: 0 },
+    { x: 0, y: 1, z: 0 },
+  ];
+
+  for (const tgt of targets) {
+    for (let i = 0; i < 30; i++) {
+      up = computeStuntCameraUp(up, tgt, 1 / 60, 8, 0, { x: 0, y: 0, z: 1 });
+      const len = Math.hypot(up.x, up.y, up.z);
+      assert.ok(Number.isFinite(len) && Math.abs(len - 1) < 1e-3, 'camera up must remain unit length');
+    }
+    const dot = up.x * tgt.x + up.y * tgt.y + up.z * tgt.z;
+    assert.ok(dot > 0.9, `expected camera up to converge toward target, dot=${dot.toFixed(3)}`);
+  }
+});
+
+test('MAP_CATALOG length (24) and VALID_MAP_IDS remain intact with 7 stunt-enabled circuits', () => {
+  assert.equal(MAP_CATALOG.length, 24);
+  let stuntMaps = 0;
+  for (const m of MAP_CATALOG) {
+    assert.ok(VALID_MAP_IDS.includes(m.id), `Map ${m.id} must exist in VALID_MAP_IDS`);
+    if (m.stunts && m.stunts.length > 0) stuntMaps++;
+  }
+  assert.ok(stuntMaps >= 7, `Expected at least 7 stunt-enabled circuits, got ${stuntMaps}`);
+});

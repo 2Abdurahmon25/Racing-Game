@@ -1,0 +1,614 @@
+import { mulberry32 } from './engine/rng';
+import type { BoostPadBlueprint, StuntPieceBlueprint, StuntPieceKind } from './types';
+
+export interface StuntFrame {
+  u: number;          // normalized progress 0..1 within piece
+  s: number;          // corresponding circuit arc length
+  x: number;
+  y: number;
+  z: number;
+  tx: number;         // unit forward tangent
+  ty: number;
+  tz: number;
+  rx: number;         // unit right vector
+  ry: number;
+  rz: number;
+  ux: number;         // unit surface up/normal vector
+  uy: number;
+  uz: number;
+  halfWidth: number;
+  guardrailHeight: number;
+  bankAngle: number;  // radians
+  isGap: boolean;     // true inside open gap-jump span
+}
+
+export interface StuntPieceData {
+  id: number;
+  kind: StuntPieceKind;
+  startS: number;
+  endS: number;
+  length: number;
+  halfWidth: number;
+  guardrailHeight: number;
+  frames: StuntFrame[];
+  colorAccent: number;
+  /** Peak lateral/elevation bounds in XZ for clearing conflicting props */
+  centerX: number;
+  centerZ: number;
+  clearRadius: number;
+  /** Height profile for half-pipe concave cross section */
+  pipeDepth: number;
+  /** Optional launch pitch speed factor for gap jumps */
+  launchUpMult: number;
+}
+
+export interface BoostPadData {
+  id: number;
+  s: number;
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+  lateral: number;
+  halfWidth: number;
+  halfLength: number;
+  linkedStuntId: number | null;
+}
+
+export interface StuntSurfaceSample {
+  onStunt: boolean;
+  stuntId: number;
+  kind: StuntPieceKind;
+  u: number;
+  s: number;
+  x: number;
+  y: number;
+  z: number;
+  lateral: number;
+  halfWidth: number;
+  guardrailHeight: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  tiltAngleDeg: number;
+  isGap: boolean;
+  launchUpMult: number;
+}
+
+export interface TrackBaseSampler {
+  totalLength: number;
+  roadHalfWidth: number;
+  sampleAt: (s: number) => {
+    x: number;
+    z: number;
+    tx: number;
+    tz: number;
+    nx: number;
+    nz: number;
+    s: number;
+  };
+  wrapS: (s: number) => number;
+}
+
+const STUNT_ACCENT_BY_KIND: Record<StuntPieceKind, number> = {
+  loop: 0x38bdf8,
+  corkscrew: 0xf97316,
+  'banked-wall': 0xfacc15,
+  'half-pipe': 0x22d3ee,
+  'twisted-ribbon': 0xc084fc,
+  'gap-jump': 0xfb7185,
+};
+
+function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Rotates vector (vx, vy, vz) around unit axis (ax, ay, az) using Rodrigues' formula.
+ * Pure, allocation-free, and immune to Euler gimbal lock.
+ */
+export function rotateAroundAxis(
+  vx: number,
+  vy: number,
+  vz: number,
+  ax: number,
+  ay: number,
+  az: number,
+  angle: number,
+): [number, number, number] {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dot = ax * vx + ay * vy + az * vz;
+  const cx = ay * vz - az * vy;
+  const cy = az * vx - ax * vz;
+  const cz = ax * vy - ay * vx;
+  return [
+    vx * cos + cx * sin + ax * dot * (1 - cos),
+    vy * cos + cy * sin + ay * dot * (1 - cos),
+    vz * cos + cz * sin + az * dot * (1 - cos),
+  ];
+}
+
+function normalize3(x: number, y: number, z: number): [number, number, number] {
+  const len = Math.hypot(x, y, z) || 1;
+  return [x / len, y / len, z / len];
+}
+
+function cross3(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+): [number, number, number] {
+  return [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
+}
+
+function wrapDeltaS(a: number, b: number, totalLength: number): number {
+  let d = a - b;
+  const half = totalLength * 0.5;
+  while (d > half) d -= totalLength;
+  while (d < -half) d += totalLength;
+  return d;
+}
+
+/**
+ * Generates deterministic high-segment 3D frames for a single stunt piece
+ * anchored cleanly onto the host track spline.
+ */
+export function buildStuntPieceFrames(
+  bp: StuntPieceBlueprint,
+  sampler: TrackBaseSampler,
+  rng: () => number,
+): StuntPieceData & { startS: number; endS: number } {
+  const totalLen = sampler.totalLength;
+  const startS = sampler.wrapS(bp.rel * totalLen);
+  const length = Math.max(48, Math.min(totalLen * 0.28, bp.length));
+  const endS = sampler.wrapS(startS + length);
+
+  const defaultSegs: Record<StuntPieceKind, number> = {
+    loop: 96,
+    corkscrew: 96,
+    'banked-wall': 64,
+    'half-pipe': 60,
+    'twisted-ribbon': 88,
+    'gap-jump': 52,
+  };
+  const segCount = Math.max(24, bp.segments ?? defaultSegs[bp.kind]);
+  const halfWidth = Math.max(9.0, sampler.roadHalfWidth * (bp.kind === 'half-pipe' ? 1.18 : 0.96));
+  const guardrailHeight =
+    bp.kind === 'loop' || bp.kind === 'corkscrew' || bp.kind === 'twisted-ribbon'
+      ? 2.2
+      : bp.kind === 'banked-wall'
+      ? 2.6
+      : bp.kind === 'half-pipe'
+      ? 2.1
+      : 1.5;
+
+  // Deterministic subtle variation per piece via mulberry32
+  const jitterSign = rng() < 0.5 ? 1 : -1;
+  const loopRadius = bp.radius ?? 22.0;
+  const loopOffset = bp.latOffset ?? 16.5 * jitterSign;
+  const targetBankRad = ((bp.bankDeg ?? 92) * Math.PI) / 180;
+  const pipeDepth = bp.kind === 'half-pipe' ? (bp.height ?? 5.8) : 0;
+  const jumpHeight = bp.height ?? 8.5;
+
+  const frames: StuntFrame[] = [];
+  let sumX = 0;
+  let sumZ = 0;
+
+  for (let i = 0; i <= segCount; i++) {
+    const u = i / segCount;
+    const baseS = sampler.wrapS(startS + u * length);
+    const base = sampler.sampleAt(baseS);
+
+    let px = base.x;
+    let py = 0.08;
+    let pz = base.z;
+    let tx = base.tx;
+    let ty = 0;
+    let tz = base.tz;
+    let ux = 0;
+    let uy = 1;
+    let uz = 0;
+    let bankAngle = 0;
+    let isGap = false;
+
+    if (bp.kind === 'loop') {
+      // Smooth entry (0..0.14), full 360° vertical loop (0.14..0.86), smooth exit (0.86..1.0)
+      // with horizontal lateral offset so entry & exit ribbons never self-intersect.
+      const lateralShift = (smoothstep01(u) - 0.5) * loopOffset;
+      if (u < 0.14) {
+        const k = smoothstep01(u / 0.14);
+        px = base.x + base.nx * lateralShift * k * 0.35;
+        pz = base.z + base.nz * lateralShift * k * 0.35;
+        py = 0.08 + k * 0.35;
+      } else if (u <= 0.86) {
+        const midS = sampler.wrapS(startS + length * 0.5);
+        const mid = sampler.sampleAt(midS);
+        const lu = (u - 0.14) / 0.72; // 0..1 around 360° circle
+        const theta = lu * Math.PI * 2;
+        const loopCenterY = loopRadius + 0.45;
+        const fwdOffset = Math.sin(theta) * loopRadius;
+        const heightOffset = -Math.cos(theta) * loopRadius;
+        const helixLat = (lu - 0.5) * loopOffset;
+
+        px = mid.x + mid.tx * fwdOffset + mid.nx * helixLat;
+        py = loopCenterY + heightOffset;
+        pz = mid.z + mid.tz * fwdOffset + mid.nz * helixLat;
+
+        // Tangent & inward-pointing normal along vertical circle
+        const rawTx = Math.cos(theta) * loopRadius * mid.tx + (loopOffset / (Math.PI * 2)) * mid.nx;
+        const rawTy = Math.sin(theta) * loopRadius;
+        const rawTz = Math.cos(theta) * loopRadius * mid.tz + (loopOffset / (Math.PI * 2)) * mid.nz;
+        [tx, ty, tz] = normalize3(rawTx, rawTy, rawTz);
+        [ux, uy, uz] = normalize3(-Math.sin(theta) * mid.tx, Math.cos(theta), -Math.sin(theta) * mid.tz);
+      } else {
+        const k = smoothstep01((1 - u) / 0.14);
+        px = base.x + base.nx * lateralShift * 0.35 * k;
+        pz = base.z + base.nz * lateralShift * 0.35 * k;
+        py = 0.08 + k * 0.35;
+      }
+    } else if (bp.kind === 'corkscrew') {
+      // Helical 360° barrel roll with steady forward progression and modest lift
+      const rollEnv = smoothstep01(Math.min(1, u / 0.12)) * smoothstep01(Math.min(1, (1 - u) / 0.12));
+      const rollRad = u * Math.PI * 2;
+      const liftR = (bp.radius ?? 9.5) * rollEnv;
+      py = 0.12 + (1 - Math.cos(rollRad)) * liftR * 0.65 + rollEnv * 3.5;
+      px = base.x + base.nx * Math.sin(rollRad) * liftR * 0.45;
+      pz = base.z + base.nz * Math.sin(rollRad) * liftR * 0.45;
+      bankAngle = rollRad * (jitterSign > 0 ? 1 : -1);
+      [ux, uy, uz] = rotateAroundAxis(0, 1, 0, base.tx, 0, base.tz, bankAngle);
+      const slopeY = Math.sin(rollRad) * (Math.PI * 2) * liftR * 0.65 / Math.max(1, length);
+      [tx, ty, tz] = normalize3(base.tx, slopeY, base.tz);
+    } else if (bp.kind === 'banked-wall') {
+      // Steep wall ride (75°..110°) with smooth entry/exit transitions
+      const env = smoothstep01(u / 0.22) * smoothstep01((1 - u) / 0.22);
+      bankAngle = targetBankRad * env * jitterSign;
+      py = 0.08 + env * 5.2;
+      px = base.x + base.nx * env * jitterSign * 3.2;
+      pz = base.z + base.nz * env * jitterSign * 3.2;
+      [ux, uy, uz] = rotateAroundAxis(0, 1, 0, base.tx, 0, base.tz, bankAngle);
+    } else if (bp.kind === 'half-pipe') {
+      // Elevated trough deck (cross-section concavity applied in mesh builder & surface sampler)
+      const env = smoothstep01(u / 0.16) * smoothstep01((1 - u) / 0.16);
+      py = 0.08 + env * 0.5;
+      // Keep centerline normal upright; lateral tilting happens dynamically across halfWidth
+      ux = 0;
+      uy = 1;
+      uz = 0;
+    } else if (bp.kind === 'twisted-ribbon') {
+      // 180° roll to upside-down road and back to upright
+      const twist = smoothstep01(u / 0.34) * (1 - smoothstep01((u - 0.66) / 0.34));
+      bankAngle = Math.PI * twist * jitterSign;
+      py = 0.15 + twist * (bp.height ?? 14.5);
+      [ux, uy, uz] = rotateAroundAxis(0, 1, 0, base.tx, 0, base.tz, bankAngle);
+    } else if (bp.kind === 'gap-jump') {
+      // Launch ramp (0..0.34), open airborne gap (0.34..0.64), forgiving landing ramp (0.64..1.0)
+      if (u < 0.34) {
+        const k = u / 0.34;
+        py = 0.08 + Math.pow(k, 1.45) * jumpHeight;
+        const slope = (1.45 * Math.pow(Math.max(0.01, k), 0.45) * jumpHeight) / (0.34 * length);
+        [tx, ty, tz] = normalize3(base.tx, slope, base.tz);
+        [ux, uy, uz] = normalize3(-base.tx * slope, 1, -base.tz * slope);
+      } else if (u < 0.64) {
+        isGap = true;
+        const k = (u - 0.34) / 0.3;
+        py = 0.08 + jumpHeight * (1 - k * 0.35);
+      } else {
+        const k = (u - 0.64) / 0.36;
+        const landH = jumpHeight * 0.65;
+        py = 0.08 + Math.pow(1 - k, 1.35) * landH;
+        const slope = (-1.35 * Math.pow(Math.max(0.01, 1 - k), 0.35) * landH) / (0.36 * length);
+        [tx, ty, tz] = normalize3(base.tx, slope, base.tz);
+        [ux, uy, uz] = normalize3(-base.tx * slope, 1, -base.tz * slope);
+      }
+    }
+
+    // Orthonormal right vector = normalize(cross(forward, up))
+    let [rx, ry, rz] = cross3(tx, ty, tz, ux, uy, uz);
+    if (Math.hypot(rx, ry, rz) < 0.001) {
+      [rx, ry, rz] = [base.nx, 0, base.nz];
+    } else {
+      [rx, ry, rz] = normalize3(rx, ry, rz);
+    }
+    // Re-orthogonalize up = cross(right, forward)
+    [ux, uy, uz] = normalize3(...cross3(rx, ry, rz, tx, ty, tz));
+
+    sumX += px;
+    sumZ += pz;
+    frames.push({
+      u,
+      s: baseS,
+      x: px,
+      y: py,
+      z: pz,
+      tx,
+      ty,
+      tz,
+      rx,
+      ry,
+      rz,
+      ux,
+      uy,
+      uz,
+      halfWidth,
+      guardrailHeight,
+      bankAngle,
+      isGap,
+    });
+  }
+
+  const inv = 1 / frames.length;
+  const centerX = sumX * inv;
+  const centerZ = sumZ * inv;
+  let maxDistSq = 0;
+  for (const f of frames) {
+    const dx = f.x - centerX;
+    const dz = f.z - centerZ;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > maxDistSq) maxDistSq = dSq;
+  }
+
+  return {
+    id: 0,
+    kind: bp.kind,
+    startS,
+    endS,
+    length,
+    halfWidth,
+    guardrailHeight,
+    frames,
+    colorAccent: STUNT_ACCENT_BY_KIND[bp.kind],
+    centerX,
+    centerZ,
+    clearRadius: Math.sqrt(maxDistSq) + halfWidth + 6,
+    pipeDepth,
+    launchUpMult: bp.kind === 'gap-jump' ? 0.56 : 0,
+  };
+}
+
+/**
+ * Builds all stunt pieces and deterministic pre-stunt Boost Pads for a circuit.
+ */
+export function buildStuntPiecesAndPads(
+  stuntBlueprints: readonly StuntPieceBlueprint[] | undefined,
+  padBlueprints: readonly BoostPadBlueprint[] | undefined,
+  sampler: TrackBaseSampler,
+  seed: number,
+): { stunts: StuntPieceData[]; boostPads: BoostPadData[] } {
+  const rng = mulberry32(seed ^ 0x51a7b051);
+  const stunts: StuntPieceData[] = [];
+  const boostPads: BoostPadData[] = [];
+
+  if (stuntBlueprints && stuntBlueprints.length > 0) {
+    for (let i = 0; i < stuntBlueprints.length; i++) {
+      const bp = stuntBlueprints[i];
+      const piece = buildStuntPieceFrames(bp, sampler, rng);
+      piece.id = i + 1;
+      stunts.push(piece);
+
+      const autoPad =
+        bp.addBoostPad ??
+        (bp.kind === 'loop' || bp.kind === 'corkscrew' || bp.kind === 'twisted-ribbon' || bp.kind === 'gap-jump');
+      if (autoPad) {
+        const padS = sampler.wrapS(piece.startS - 20);
+        const sm = sampler.sampleAt(padS);
+        boostPads.push({
+          id: boostPads.length + 1,
+          s: padS,
+          x: sm.x,
+          y: 0.08,
+          z: sm.z,
+          tx: sm.tx,
+          tz: sm.tz,
+          nx: sm.nx,
+          nz: sm.nz,
+          lateral: 0,
+          halfWidth: 5.2,
+          halfLength: 6.5,
+          linkedStuntId: piece.id,
+        });
+      }
+    }
+  }
+
+  if (padBlueprints && padBlueprints.length > 0) {
+    for (const pb of padBlueprints) {
+      const padS = sampler.wrapS(pb.rel * sampler.totalLength);
+      const sm = sampler.sampleAt(padS);
+      const lat = pb.lateral ?? 0;
+      boostPads.push({
+        id: boostPads.length + 1,
+        s: padS,
+        x: sm.x + sm.nx * lat,
+        y: 0.08,
+        z: sm.z + sm.nz * lat,
+        tx: sm.tx,
+        tz: sm.tz,
+        nx: sm.nx,
+        nz: sm.nz,
+        lateral: lat,
+        halfWidth: (pb.width ?? 10.0) * 0.5,
+        halfLength: (pb.length ?? 12.0) * 0.5,
+        linkedStuntId: null,
+      });
+    }
+  }
+
+  return { stunts, boostPads };
+}
+
+/**
+ * Evaluates whether a racer at track arc-length `sHint` is on an active stunt piece,
+ * returning the exact interpolated 3D deck pose, normal, tilt angle, and gap state.
+ * Disambiguates overlapping XZ loops/corkscrews using `sHint` continuity.
+ */
+export function sampleStuntSurface(
+  stunts: readonly StuntPieceData[],
+  totalLength: number,
+  sHint: number,
+  x: number,
+  y: number,
+  z: number,
+): StuntSurfaceSample | null {
+  if (!stunts || stunts.length === 0) return null;
+
+  let bestPiece: StuntPieceData | null = null;
+  let bestU = 0;
+
+  for (let i = 0; i < stunts.length; i++) {
+    const st = stunts[i];
+    const relS = wrapDeltaS(sHint, st.startS, totalLength);
+    if (relS >= -1.5 && relS <= st.length + 1.5) {
+      bestPiece = st;
+      bestU = Math.max(0, Math.min(1, relS / st.length));
+      break;
+    }
+  }
+
+  if (!bestPiece || bestPiece.frames.length < 2) return null;
+
+  const frames = bestPiece.frames;
+  const fIdx = bestU * (frames.length - 1);
+  const i0 = Math.floor(fIdx);
+  const i1 = Math.min(frames.length - 1, i0 + 1);
+  const t = fIdx - i0;
+  const a = frames[i0];
+  const b = frames[i1];
+
+  const fx = a.x + (b.x - a.x) * t;
+  const fy = a.y + (b.y - a.y) * t;
+  const fz = a.z + (b.z - a.z) * t;
+
+  const [tx, ty, tz] = normalize3(
+    a.tx + (b.tx - a.tx) * t,
+    a.ty + (b.ty - a.ty) * t,
+    a.tz + (b.tz - a.tz) * t,
+  );
+  const [rx, ry, rz] = normalize3(
+    a.rx + (b.rx - a.rx) * t,
+    a.ry + (b.ry - a.ry) * t,
+    a.rz + (b.rz - a.rz) * t,
+  );
+  let [nx, ny, nz] = normalize3(
+    a.ux + (b.ux - a.ux) * t,
+    a.uy + (b.uy - a.uy) * t,
+    a.uz + (b.uz - a.uz) * t,
+  );
+
+  // Project car position onto local right axis for lateral offset & half-pipe curvature
+  const dx = x - fx;
+  const dy = y - fy;
+  const dz = z - fz;
+  const lateral = dx * rx + dy * ry + dz * rz;
+  const halfWidth = a.halfWidth + (b.halfWidth - a.halfWidth) * t;
+
+  let surfY = fy;
+  if (bestPiece.kind === 'half-pipe' && bestPiece.pipeDepth > 0) {
+    const normLat = Math.max(-1, Math.min(1, lateral / halfWidth));
+    surfY += normLat * normLat * bestPiece.pipeDepth;
+    // Tilt normal inward along parabolic U-ramp walls
+    const slopeLat = (2 * normLat * bestPiece.pipeDepth) / halfWidth;
+    [nx, ny, nz] = normalize3(-rx * slopeLat, 1, -rz * slopeLat);
+  }
+
+  const clampedDot = Math.max(-1, Math.min(1, ny));
+  const tiltAngleDeg = (Math.acos(clampedDot) * 180) / Math.PI;
+  const isGap = a.isGap || b.isGap;
+
+  return {
+    onStunt: true,
+    stuntId: bestPiece.id,
+    kind: bestPiece.kind,
+    u: bestU,
+    s: sHint,
+    x: fx,
+    y: surfY,
+    z: fz,
+    lateral,
+    halfWidth,
+    guardrailHeight: a.guardrailHeight + (b.guardrailHeight - a.guardrailHeight) * t,
+    tx,
+    ty,
+    tz,
+    rx,
+    ry,
+    rz,
+    nx,
+    ny,
+    nz,
+    tiltAngleDeg,
+    isGap,
+    launchUpMult: bestPiece.launchUpMult,
+  };
+}
+
+/**
+ * Checks whether a car XZ/Y position overlaps any deterministic Boost Pad trigger zone.
+ */
+export function findNearestBoostPad(
+  pads: readonly BoostPadData[],
+  x: number,
+  z: number,
+  y = 0,
+): BoostPadData | null {
+  if (!pads || pads.length === 0 || Math.abs(y) > 4.5) return null;
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i];
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const along = Math.abs(dx * p.tx + dz * p.tz);
+    const across = Math.abs(dx * p.nx + dz * p.nz);
+    if (along <= p.halfLength && across <= p.halfWidth) {
+      return p;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts flattened static collision triangles [ax,ay,az, bx,by,bz, cx,cy,cz, ...]
+ * for optional Jolt WASM rigid-body mesh registration.
+ */
+export function buildStuntCollisionTriangles(stunts: readonly StuntPieceData[]): Float32Array {
+  const tris: number[] = [];
+  for (const st of stunts) {
+    const frames = st.frames;
+    for (let i = 0; i < frames.length - 1; i++) {
+      const f0 = frames[i];
+      const f1 = frames[i + 1];
+      if (f0.isGap || f1.isGap) continue;
+      const w0 = f0.halfWidth;
+      const w1 = f1.halfWidth;
+      const alx = f0.x - f0.rx * w0;
+      const aly = f0.y - f0.ry * w0;
+      const alz = f0.z - f0.rz * w0;
+      const arx = f0.x + f0.rx * w0;
+      const ary = f0.y + f0.ry * w0;
+      const arz = f0.z + f0.rz * w0;
+
+      const blx = f1.x - f1.rx * w1;
+      const bly = f1.y - f1.ry * w1;
+      const blz = f1.z - f1.rz * w1;
+      const brx = f1.x + f1.rx * w1;
+      const bry = f1.y + f1.ry * w1;
+      const brz = f1.z + f1.rz * w1;
+
+      tris.push(alx, aly, alz, arx, ary, arz, blx, bly, blz);
+      tris.push(arx, ary, arz, brx, bry, brz, blx, bly, blz);
+    }
+  }
+  return new Float32Array(tris);
+}

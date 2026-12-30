@@ -136,7 +136,7 @@ export function SettingsModal({
         <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
           <div>
             <span className="text-xs font-semibold tracking-[0.16em] text-amber-300/90 uppercase">
-              Salmon Drift v5.0 · Preferences
+              Salmon Drift v5.1 · Preferences
             </span>
             <h2 className="font-display mt-0.5 text-2xl leading-none font-bold text-white sm:text-3xl">
               Settings
@@ -228,6 +228,35 @@ export function SettingsModal({
                       }`}
                     >
                       {d.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="glass-card rounded-xl p-3.5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white">Physics Engine</span>
+                  <span className="text-[10px] font-medium text-slate-400">
+                    Lazy-loads Jolt WASM only when enabled
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    { id: 'standard', label: 'Standard Drift' },
+                    { id: 'jolt-wasm', label: 'Jolt WASM (Beta)' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`physics-btn-${opt.id}`}
+                      onClick={() => setUi('physicsBackend', opt.id)}
+                      className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                        (prefs.ui.physicsBackend ?? 'standard') === opt.id
+                          ? 'border border-cyan-300/60 bg-cyan-400/20 text-cyan-100'
+                          : 'glass-card text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
                     </button>
                   ))}
                 </div>

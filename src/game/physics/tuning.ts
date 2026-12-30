@@ -64,6 +64,23 @@ export const TUNING = Object.freeze({
     catchupMaxBoost: 0.06,        // bounded ±6% catch-up multiplier
     catchupGapThresholdSec: 4.0,  // seconds gap before full catch-up
   },
+  stunt: {
+    gravity: 28.0,                // downward acceleration in world units/s^2
+    downforceStartAngleDeg: 45,   // bank/inversion angle where artificial local downforce engages
+    minLoopStickSpeed: 21.0,      // minimum speed to stay glued through loops & corkscrews
+    invertedStickSpeed: 24.0,     // minimum speed to stay glued when upside-down (>115°)
+    wallRideGripMult: 1.42,       // extra lateral bite on steep banked walls & half-pipes
+    maxArtificialDownforce: 58.0, // max surface-normal clamping acceleration
+    surfaceAlignRate: 11.5,       // 1/s orientation alignment toward track normal when grounded
+    airborneAlignRate: 2.8,       // 1/s gentle leveling when airborne
+    guardrailRestitution: 0.72,   // raised guardrail bounce factor
+    boostPadImpulse: 18.5,        // forward speed kick when hitting a boost pad
+    boostPadMaxSpeedMult: 1.28,   // temporary speed cap multiplier during boost pad surge
+    boostPadDurationSec: 1.35,    // active pad surge duration
+    boostPadCooldownSec: 0.85,    // per-racer re-trigger cooldown
+    boostPadFuelBonus: 16,        // nitro charge bonus (respects 3%/30% lockout hysteresis)
+    defaultLoopOffset: 16.5,      // lateral entry/exit offset so loop-de-loop never self-intersects
+  },
 });
 
 export type TuningTable = typeof TUNING;

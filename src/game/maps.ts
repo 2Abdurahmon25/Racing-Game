@@ -1,5 +1,5 @@
 import { Vec2 } from './track';
-import type { MapId } from './types';
+import type { BoostPadBlueprint, MapId, StuntPieceBlueprint } from './types';
 
 export type { MapId };
 
@@ -34,6 +34,8 @@ export interface MapConfig {
   rivers: RiverBlueprint[];
   shortcut?: ShortcutBlueprint;
   roundabouts?: RoundaboutBlueprint[];
+  stunts?: StuntPieceBlueprint[];
+  boostPads?: BoostPadBlueprint[];
   defaultWeather: 'clear' | 'sandstorm' | 'rain' | 'snow';
   center: { x: number; z: number };
   sunDir: [number, number, number];
@@ -404,6 +406,10 @@ export const MAP_CATALOG: MapConfig[] = [
     surfaceLabel: 'WET NEON TARMAC',
     seed: 73109,
     defaultWeather: 'rain',
+    stunts: [
+      { kind: 'banked-wall', rel: 0.22, length: 96, bankDeg: 92, addBoostPad: true },
+      { kind: 'twisted-ribbon', rel: 0.62, length: 120, height: 14, addBoostPad: true },
+    ],
     center: { x: 138, z: -24 },
     controlPoints: [
       { x: 0, z: 56 },
@@ -1406,6 +1412,10 @@ export const MAP_CATALOG: MapConfig[] = [
     ],
     shortcut: { entryRel: 0.41, exitRel: 0.50, innerPull: 22 },
     roundabouts: [{ rel: 0.34, outerRadius: 31, islandRadius: 9.5 }],
+    stunts: [
+      { kind: 'loop', rel: 0.14, length: 112, radius: 22, addBoostPad: true },
+      { kind: 'gap-jump', rel: 0.72, length: 82, height: 9, addBoostPad: true },
+    ],
     sunDir: [-0.42, 0.68, -0.60],
     skyTopColor: 0x0ea5e9,
     skyMidColor: 0x67d4ff,
@@ -1475,6 +1485,10 @@ export const MAP_CATALOG: MapConfig[] = [
     ],
     shortcut: { entryRel: 0.36, exitRel: 0.45, innerPull: 23 },
     roundabouts: [{ rel: 0.65, outerRadius: 30, islandRadius: 9.2 }],
+    stunts: [
+      { kind: 'corkscrew', rel: 0.14, length: 118, radius: 9.5, addBoostPad: true },
+      { kind: 'half-pipe', rel: 0.49, length: 90, height: 5.8 },
+    ],
     sunDir: [-0.50, 0.58, -0.64],
     skyTopColor: 0x3b82f6,
     skyMidColor: 0x93c5fd,
@@ -1544,6 +1558,10 @@ export const MAP_CATALOG: MapConfig[] = [
     ],
     shortcut: { entryRel: 0.44, exitRel: 0.53, innerPull: 22 },
     roundabouts: [{ rel: 0.38, outerRadius: 31, islandRadius: 9.8 }],
+    stunts: [
+      { kind: 'loop', rel: 0.15, length: 108, radius: 20.5, addBoostPad: true },
+      { kind: 'half-pipe', rel: 0.72, length: 88, height: 5.4 },
+    ],
     sunDir: [-0.36, 0.72, -0.59],
     skyTopColor: 0x0284c7,
     skyMidColor: 0x38bdf8,
@@ -1619,6 +1637,10 @@ export const MAP_CATALOG: MapConfig[] = [
       { rel: 0.30, outerRadius: 36, islandRadius: 11.0 },
       { rel: 0.68, outerRadius: 35, islandRadius: 10.5 },
     ],
+    stunts: [
+      { kind: 'banked-wall', rel: 0.12, length: 102, bankDeg: 84, addBoostPad: true },
+      { kind: 'twisted-ribbon', rel: 0.80, length: 118, height: 13.5, addBoostPad: true },
+    ],
     sunDir: [-0.46, 0.54, -0.70],
     skyTopColor: 0x1d4ed8,
     skyMidColor: 0x60a5fa,
@@ -1691,6 +1713,10 @@ export const MAP_CATALOG: MapConfig[] = [
       { rel: 0.32, outerRadius: 36, islandRadius: 11.2 },
       { rel: 0.66, outerRadius: 34, islandRadius: 10.2 },
     ],
+    stunts: [
+      { kind: 'loop', rel: 0.12, length: 114, radius: 22.5, addBoostPad: true },
+      { kind: 'banked-wall', rel: 0.80, length: 98, bankDeg: 98, addBoostPad: true },
+    ],
     sunDir: [-0.62, 0.34, -0.71],
     skyTopColor: 0x1e3a5f,
     skyMidColor: 0x6488b4,
@@ -1762,6 +1788,10 @@ export const MAP_CATALOG: MapConfig[] = [
     roundabouts: [
       { rel: 0.32, outerRadius: 35, islandRadius: 10.6 },
       { rel: 0.67, outerRadius: 35, islandRadius: 10.6 },
+    ],
+    stunts: [
+      { kind: 'corkscrew', rel: 0.12, length: 116, radius: 9.2, addBoostPad: true },
+      { kind: 'gap-jump', rel: 0.80, length: 84, height: 8.8, addBoostPad: true },
     ],
     sunDir: [-0.45, 0.22, -0.86],
     skyTopColor: 0x050914,

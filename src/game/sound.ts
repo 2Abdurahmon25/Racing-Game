@@ -666,6 +666,25 @@ export class SoundEngine {
     src.stop(now + 0.25);
   }
 
+  playBoostPad(): void {
+    if (!this.ctx || !this.sfxBus || !this.noiseBuffer || this.audioSettings.muted) return;
+    const sfxVol = this.audioSettings.sfxVolume;
+    if (sfxVol <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.18);
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(0.06 * sfxVol, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(oscGain);
+    oscGain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.25);
+    this.playNitroWhoosh();
+  }
+
   playGearShift(): void {
     if (!this.ctx || !this.sfxBus || this.audioSettings.muted) return;
     const sfxVol = this.audioSettings.sfxVolume;

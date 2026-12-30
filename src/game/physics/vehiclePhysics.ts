@@ -432,3 +432,91 @@ export function computeVehicleDynamicsStep(params: {
     isHydroplaning,
   };
 }
+
+export interface SurfaceRelativePhysicsInput {
+  speed: number;
+  surfaceNormal: { x: number; y: number; z: number };
+  isGap: boolean;
+  boostPadActive: boolean;
+  dt: number;
+}
+
+export interface SurfaceRelativePhysicsResult {
+  staysGlued: boolean;
+  normalAccel: number;
+  gravityAlongUp: number;
+  gripMult: number;
+  tiltAngleDeg: number;
+  effectiveMaxSpeedMult: number;
+  detachedDueToLowSpeed: boolean;
+}
+
+/**
+ * Computes surface-relative artificial downforce, steep-bank/inversion grip scaling,
+ * and low-speed gravity detachment along the active track surface normal (-up).
+ *
+ * - On flat or gentle slopes (<= 45°), gravity naturally holds the car down.
+ * - On banked walls (75°–110°), corkscrews, loops, and 180° twisted ribbons,
+ *   speed-scaled artificial local downforce keeps the car glued when fast, while
+ *   dropping below the minimum threshold lets gravity pull it off naturally.
+ */
+export function computeSurfaceRelativePhysics(
+  input: SurfaceRelativePhysicsInput,
+): SurfaceRelativePhysicsResult {
+  const { gravity, downforceStartAngleDeg, minLoopStickSpeed, invertedStickSpeed, wallRideGripMult, maxArtificialDownforce, boostPadMaxSpeedMult } =
+    TUNING.stunt;
+  const nLen = Math.hypot(input.surfaceNormal.x, input.surfaceNormal.y, input.surfaceNormal.z) || 1;
+  const ny = Math.max(-1, Math.min(1, input.surfaceNormal.y / nLen));
+  const tiltAngleDeg = (Math.acos(ny) * 180) / Math.PI;
+
+  // Component of world gravity (0, -g, 0) projected along surface normal (negative means pulling away)
+  const gravityAlongUp = -gravity * ny;
+  const speedAbs = Math.abs(input.speed);
+  const effectiveMaxSpeedMult = input.boostPadActive ? boostPadMaxSpeedMult : 1.0;
+
+  if (input.isGap) {
+    return {
+      staysGlued: false,
+      normalAccel: -gravity,
+      gravityAlongUp: -gravity,
+      gripMult: 1.0,
+      tiltAngleDeg,
+      effectiveMaxSpeedMult,
+      detachedDueToLowSpeed: false,
+    };
+  }
+
+  if (tiltAngleDeg <= downforceStartAngleDeg) {
+    return {
+      staysGlued: true,
+      normalAccel: Math.max(0, gravity * ny),
+      gravityAlongUp,
+      gripMult: 1.0,
+      tiltAngleDeg,
+      effectiveMaxSpeedMult,
+      detachedDueToLowSpeed: false,
+    };
+  }
+
+  const isInverted = tiltAngleDeg >= 115;
+  const requiredSpeed = isInverted ? invertedStickSpeed : minLoopStickSpeed;
+  const speedFactor = speedAbs / Math.max(1, requiredSpeed);
+  const artificialDownforce = Math.min(
+    maxArtificialDownforce,
+    speedFactor * speedFactor * (isInverted ? gravity * 1.45 : gravity * 1.15),
+  );
+  const netClampAccel = artificialDownforce + gravity * ny;
+  const staysGlued = speedAbs >= requiredSpeed * 0.96 || (input.boostPadActive && speedAbs >= requiredSpeed * 0.72);
+  const gripMult = staysGlued ? wallRideGripMult : 0.78;
+
+  return {
+    staysGlued,
+    normalAccel: staysGlued ? Math.max(0, netClampAccel) : -gravity,
+    gravityAlongUp,
+    gripMult,
+    tiltAngleDeg,
+    effectiveMaxSpeedMult,
+    detachedDueToLowSpeed: !staysGlued,
+  };
+}
+

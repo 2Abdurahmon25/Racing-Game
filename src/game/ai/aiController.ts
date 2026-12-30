@@ -535,13 +535,31 @@ export function stepAiDriver(params: {
     if (r.boostLocked && r.boostFuel >= TUNING.nitro.rearmThreshold) r.boostLocked = false;
   }
 
+  // Ensure AI maintains healthy entry momentum through upcoming stunts & boost pads
+  let stuntMinSpeed = 0;
+  if (track.stunts && track.stunts.length > 0) {
+    for (let si = 0; si < track.stunts.length; si++) {
+      const st = track.stunts[si];
+      const distToStart = wrapDistance(st.startS - r.trackS, track.totalLength);
+      const insideStunt = distToStart > track.totalLength - st.length;
+      if (distToStart < 55 || insideStunt) {
+        if (st.kind === 'loop' || st.kind === 'corkscrew' || st.kind === 'twisted-ribbon' || st.kind === 'gap-jump') {
+          stuntMinSpeed = Math.max(stuntMinSpeed, TUNING.stunt.invertedStickSpeed * 1.18);
+        }
+      }
+    }
+  }
+
   const boostBonus = r.isBoosting ? 11.4 : 0;
   const gripSpeedScale = 0.88 + 0.12 * Math.min(1.05, aiSurfaceMult);
   const rawTargetSpeed = r.finished
     ? 10
     : Math.min(
         spec.boostMaxSpeed * (difficulty === 'legend' ? 0.99 : 0.95),
-        r.aiBaseSpeed * prof.speedBias * diffMult * sharpTurnPenalty * gripSpeedScale + slipstreamBonus + boostBonus,
+        Math.max(
+          stuntMinSpeed,
+          r.aiBaseSpeed * prof.speedBias * diffMult * sharpTurnPenalty * gripSpeedScale + slipstreamBonus + boostBonus,
+        ),
       );
   const targetSpeed = r.finished ? 10 : Math.min(rawTargetSpeed, blockedCapSpeed);
 

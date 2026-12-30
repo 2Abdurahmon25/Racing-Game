@@ -1,6 +1,7 @@
 import { getMapConfig, MapConfig, MapId, RiverBlueprint, ShortcutBlueprint } from './maps';
 import { mulberry32 } from './engine/rng';
 import type { RouteVariantInfo, RouteVariantMode } from './types';
+import { BoostPadData, buildStuntPiecesAndPads, StuntPieceData } from './stunts';
 
 export interface Vec2 {
   x: number;
@@ -138,6 +139,8 @@ export interface TrackData {
   shortcut: TrackShortcut | null;
   roundabouts: RoundaboutData[];
   solidColliders: SolidCollider[];
+  stunts: StuntPieceData[];
+  boostPads: BoostPadData[];
 }
 
 export function registerSolidCollider(
@@ -765,6 +768,8 @@ export function buildTrack(
         shortcut: null,
         roundabouts: [],
         solidColliders: [],
+        stunts: [],
+        boostPads: [],
       },
       s,
     );
@@ -868,6 +873,8 @@ export function buildTrack(
     shortcut,
     roundabouts: [],
     solidColliders: [],
+    stunts: [],
+    boostPads: [],
   };
 
   const rawRoundabouts =
@@ -982,6 +989,45 @@ export function buildTrack(
     });
   }
 
+  const { stunts, boostPads } = buildStuntPiecesAndPads(
+    mapConfig.stunts,
+    mapConfig.boostPads,
+    {
+      totalLength,
+      roadHalfWidth: ROAD_HALF_WIDTH,
+      sampleAt: (s) => sampleTrackAt(baseTrackForSample, s),
+      wrapS: (s) => wrapDistance(s, totalLength),
+    },
+    mapConfig.seed ^ variant.seed,
+  );
+
+  // Clear scenery obstacles/props intersecting elevated stunt decks & boost pads
+  for (const st of stunts) {
+    const clearSq = st.clearRadius * st.clearRadius;
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const ob = obstacles[i];
+      const dx = ob.x - st.centerX;
+      const dz = ob.z - st.centerZ;
+      if (dx * dx + dz * dz < clearSq) obstacles.splice(i, 1);
+    }
+    for (let i = props.length - 1; i >= 0; i--) {
+      const pr = props[i];
+      const dx = pr.x - st.centerX;
+      const dz = pr.z - st.centerZ;
+      if (dx * dx + dz * dz < clearSq) props.splice(i, 1);
+    }
+  }
+  // Remove solidColliders that would overlap newly cleared stunt footprints
+  const filteredColliders = solidColliders.filter((col) => {
+    if (col.kind === 'island') return true;
+    for (const st of stunts) {
+      const dx = col.x - st.centerX;
+      const dz = col.z - st.centerZ;
+      if (dx * dx + dz * dz < (st.clearRadius - 4) * (st.clearRadius - 4)) return false;
+    }
+    return true;
+  });
+
   return {
     mapId,
     mapConfig,
@@ -996,7 +1042,9 @@ export function buildTrack(
     rivers,
     shortcut,
     roundabouts,
-    solidColliders,
+    solidColliders: filteredColliders,
+    stunts,
+    boostPads,
   };
 }
 

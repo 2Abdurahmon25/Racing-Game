@@ -14,7 +14,14 @@ import {
   stepModeRules,
 } from './modes/modeManager';
 import { TUNING } from './physics/tuning';
-import { computeVehicleDynamicsStep } from './physics/vehiclePhysics';
+import {
+  computeSurfaceRelativePhysics,
+  computeVehicleDynamicsStep,
+} from './physics/vehiclePhysics';
+import {
+  findNearestBoostPad,
+  sampleStuntSurface,
+} from './stunts';
 import {
   findNearestShortcutPoint,
   findNearestTrackPoint,
@@ -110,6 +117,17 @@ export interface RacerState {
   aiPersonality: AiPersonality;
   aiStuckTimer: number;
   collisionCooldown: number;
+  // v5.1 stunt & 3D surface state
+  y?: number;
+  vy?: number;
+  grounded?: boolean;
+  surfaceNormalX?: number;
+  surfaceNormalY?: number;
+  surfaceNormalZ?: number;
+  onStuntKind?: string | null;
+  boostPadTimer?: number;
+  boostPadCooldown?: number;
+  airborneTimer?: number;
 }
 
 export interface StepEvents {
@@ -129,6 +147,7 @@ export interface StepEvents {
   driftLost: boolean;
   finishedRace: boolean;
   boostActive: boolean;
+  boostPadTriggered?: boolean;
   destroyedBlockades: number[];
   destroyedObstacles: number[];
   destructionHits: DestructionHit[];
@@ -324,6 +343,16 @@ export function createInitialRaceState(
       aiPersonality: cfg.personality,
       aiStuckTimer: 0,
       collisionCooldown: 0,
+      y: 0,
+      vy: 0,
+      grounded: true,
+      surfaceNormalX: 0,
+      surfaceNormalY: 1,
+      surfaceNormalZ: 0,
+      onStuntKind: null,
+      boostPadTimer: 0,
+      boostPadCooldown: 0,
+      airborneTimer: 0,
     });
   });
 
@@ -386,6 +415,16 @@ export function createInitialRaceState(
     aiPersonality: 'balanced',
     aiStuckTimer: 0,
     collisionCooldown: 0,
+    y: 0,
+    vy: 0,
+    grounded: true,
+    surfaceNormalX: 0,
+    surfaceNormalY: 1,
+    surfaceNormalZ: 0,
+    onStuntKind: null,
+    boostPadTimer: 0,
+    boostPadCooldown: 0,
+    airborneTimer: 0,
   });
 
   updatePositions(racers);
@@ -737,6 +776,139 @@ export function stepRace(
     r.x += r.vx * dt;
     r.z += r.vz * dt;
     r.wheelSpin += (r.speed / 0.48) * dt;
+
+    // v5.1: Boost Pad triggers (respecting 3% / 30% nitro lockout hysteresis)
+    r.boostPadTimer = Math.max(0, (r.boostPadTimer ?? 0) - dt);
+    r.boostPadCooldown = Math.max(0, (r.boostPadCooldown ?? 0) - dt);
+    if (r.boostPadCooldown <= 0 && track.boostPads && track.boostPads.length > 0) {
+      const hitPad = findNearestBoostPad(track.boostPads, r.x, r.z, r.y ?? 0);
+      if (hitPad) {
+        r.boostPadTimer = TUNING.stunt.boostPadDurationSec;
+        r.boostPadCooldown = TUNING.stunt.boostPadCooldownSec;
+        const speedBoost = TUNING.stunt.boostPadImpulse;
+        const targetSpd = Math.min(
+          spec.boostMaxSpeed * TUNING.stunt.boostPadMaxSpeedMult,
+          Math.max(Math.abs(r.speed) + speedBoost, spec.maxSpeed * 1.15),
+        );
+        const { fx: pfx, fz: pfz } = forwardFromYaw(r.yaw);
+        r.speed = targetSpd;
+        r.vx = pfx * targetSpd;
+        r.vz = pfz * targetSpd;
+        r.boostFuel = Math.min(100, r.boostFuel + TUNING.stunt.boostPadFuelBonus);
+        // Rearm locked tank only if charge actually crosses the 30% invariant threshold
+        if (r.boostLocked && r.boostFuel >= TUNING.nitro.rearmThreshold) {
+          r.boostLocked = false;
+        }
+        r.boostSurge = Math.min(1, Math.max(r.boostSurge, 0.92));
+        if (r.isPlayer) {
+          events.boostPadTriggered = true;
+          events.boostActive = true;
+        }
+      }
+    }
+
+    // v5.1: Stunt track 3D surface normal, artificial downforce & gravity detachment
+    const activeStunt =
+      track.stunts && track.stunts.length > 0
+        ? sampleStuntSurface(track.stunts, track.totalLength, r.trackS, r.x, r.y ?? 0, r.z)
+        : null;
+
+    if (activeStunt) {
+      r.onStuntKind = activeStunt.kind;
+      const surfPhys = computeSurfaceRelativePhysics({
+        speed: r.speed,
+        surfaceNormal: { x: activeStunt.nx, y: activeStunt.ny, z: activeStunt.nz },
+        isGap: activeStunt.isGap,
+        boostPadActive: (r.boostPadTimer ?? 0) > 0,
+        dt,
+      });
+
+      if (activeStunt.isGap) {
+        // Launch cleanly across open gap jump with parabolic arc
+        if (r.grounded && r.speed > 10) {
+          r.vy = Math.max(r.vy ?? 0, r.speed * activeStunt.launchUpMult);
+        }
+        r.grounded = false;
+        r.airborneTimer = (r.airborneTimer ?? 0) + dt;
+        r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
+        r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
+        const airAlign = 1 - Math.exp(-TUNING.stunt.airborneAlignRate * dt);
+        r.surfaceNormalX = (r.surfaceNormalX ?? 0) + (0 - (r.surfaceNormalX ?? 0)) * airAlign;
+        r.surfaceNormalY = (r.surfaceNormalY ?? 1) + (1 - (r.surfaceNormalY ?? 1)) * airAlign;
+        r.surfaceNormalZ = (r.surfaceNormalZ ?? 0) + (0 - (r.surfaceNormalZ ?? 0)) * airAlign;
+      } else if (surfPhys.staysGlued) {
+        // Smoothly adhere to deck surface and align normal
+        r.grounded = true;
+        r.airborneTimer = 0;
+        r.vy = 0;
+        const yBlend = 1 - Math.exp(-16 * dt);
+        r.y = (r.y ?? 0) + (activeStunt.y - (r.y ?? 0)) * yBlend;
+        const nBlend = 1 - Math.exp(-TUNING.stunt.surfaceAlignRate * dt);
+        let nx = (r.surfaceNormalX ?? 0) + (activeStunt.nx - (r.surfaceNormalX ?? 0)) * nBlend;
+        let ny = (r.surfaceNormalY ?? 1) + (activeStunt.ny - (r.surfaceNormalY ?? 1)) * nBlend;
+        let nz = (r.surfaceNormalZ ?? 0) + (activeStunt.nz - (r.surfaceNormalZ ?? 0)) * nBlend;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        r.surfaceNormalX = nx / nLen;
+        r.surfaceNormalY = ny / nLen;
+        r.surfaceNormalZ = nz / nLen;
+
+        // Raised side guardrail containment so cars don't clip or fly off prematurely
+        const railLimit = Math.max(2.5, activeStunt.halfWidth - BUGGY_RADIUS * 0.85);
+        if (Math.abs(activeStunt.lateral) > railLimit) {
+          const sign = activeStunt.lateral >= 0 ? 1 : -1;
+          const clampedLat = sign * railLimit;
+          r.x = activeStunt.x + activeStunt.rx * clampedLat;
+          r.z = activeStunt.z + activeStunt.rz * clampedLat;
+          const vn = r.vx * activeStunt.rx + r.vz * activeStunt.rz;
+          if (vn * sign > 0) {
+            r.vx -= activeStunt.rx * vn * (1 + TUNING.stunt.guardrailRestitution * 0.45);
+            r.vz -= activeStunt.rz * vn * (1 + TUNING.stunt.guardrailRestitution * 0.45);
+          }
+        }
+      } else {
+        // Below minimum speed on steep bank/inversion: gravity pulls car off naturally
+        r.grounded = false;
+        r.airborneTimer = (r.airborneTimer ?? 0) + dt;
+        r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
+        r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
+        const airAlign = 1 - Math.exp(-TUNING.stunt.airborneAlignRate * dt);
+        r.surfaceNormalX = (r.surfaceNormalX ?? 0) + (0 - (r.surfaceNormalX ?? 0)) * airAlign;
+        r.surfaceNormalY = (r.surfaceNormalY ?? 1) + (1 - (r.surfaceNormalY ?? 1)) * airAlign;
+        r.surfaceNormalZ = (r.surfaceNormalZ ?? 0) + (0 - (r.surfaceNormalZ ?? 0)) * airAlign;
+        if (r.y <= 0.01) {
+          r.y = 0;
+          r.vy = 0;
+          r.grounded = true;
+          r.airborneTimer = 0;
+        }
+      }
+    } else {
+      r.onStuntKind = null;
+      if ((r.y ?? 0) > 0.02) {
+        r.grounded = false;
+        r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
+        r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
+        if (r.y <= 0.02) {
+          r.y = 0;
+          r.vy = 0;
+          r.grounded = true;
+          r.airborneTimer = 0;
+        }
+      } else {
+        r.y = 0;
+        r.vy = 0;
+        r.grounded = true;
+        r.airborneTimer = 0;
+      }
+      const nBlend = 1 - Math.exp(-10 * dt);
+      let nx = (r.surfaceNormalX ?? 0) + (0 - (r.surfaceNormalX ?? 0)) * nBlend;
+      let ny = (r.surfaceNormalY ?? 1) + (1 - (r.surfaceNormalY ?? 1)) * nBlend;
+      let nz = (r.surfaceNormalZ ?? 0) + (0 - (r.surfaceNormalZ ?? 0)) * nBlend;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      r.surfaceNormalX = nx / nLen;
+      r.surfaceNormalY = ny / nLen;
+      r.surfaceNormalZ = nz / nLen;
+    }
 
     // Water physics: smooth hydroplane drag & dramatic entry splash detection
     r.wasInWater = r.inWater;
