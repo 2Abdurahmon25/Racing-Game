@@ -136,7 +136,7 @@ export function SettingsModal({
         <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
           <div>
             <span className="text-xs font-semibold tracking-[0.16em] text-amber-300/90 uppercase">
-              Salmon Drift v5.7 · Preferences
+              Salmon Drift v5.8 · Preferences
             </span>
             <h2 className="font-display mt-0.5 text-2xl leading-none font-bold text-white sm:text-3xl">
               Settings

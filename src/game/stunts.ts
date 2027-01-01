@@ -20,6 +20,8 @@ export interface StuntFrame {
   guardrailHeight: number;
   bankAngle: number;  // radians
   isGap: boolean;     // true inside open gap-jump span
+  /** Per-frame concave depth for smooth half-pipe entry/exit blending */
+  pipeDepth: number;
 }
 
 export interface StuntPieceData {
@@ -28,6 +30,8 @@ export interface StuntPieceData {
   startS: number;
   endS: number;
   length: number;
+  /** True 3D polyline arc length across frames (used for loop physics coupling) */
+  arcLength: number;
   halfWidth: number;
   guardrailHeight: number;
   frames: StuntFrame[];
@@ -36,7 +40,7 @@ export interface StuntPieceData {
   centerX: number;
   centerZ: number;
   clearRadius: number;
-  /** Height profile for half-pipe concave cross section */
+  /** Peak height profile for half-pipe concave cross section */
   pipeDepth: number;
   /** Optional launch pitch speed factor for gap jumps */
   launchUpMult: number;
@@ -189,20 +193,21 @@ export function buildStuntPieceFrames(
   const halfWidth = Math.max(9.0, sampler.roadHalfWidth * (bp.kind === 'half-pipe' ? 1.18 : 0.96));
   const guardrailHeight =
     bp.kind === 'loop' || bp.kind === 'corkscrew' || bp.kind === 'twisted-ribbon'
-      ? 2.2
+      ? 1.15
       : bp.kind === 'banked-wall'
-      ? 2.6
+      ? 1.35
       : bp.kind === 'half-pipe'
-      ? 2.1
-      : 1.5;
+      ? 0.95
+      : 0.85;
 
   // Deterministic subtle variation per piece via mulberry32
   const jitterSign = rng() < 0.5 ? 1 : -1;
   const loopRadius = bp.radius ?? 22.0;
   const loopOffset = bp.latOffset ?? 16.5 * jitterSign;
   const targetBankRad = ((bp.bankDeg ?? 92) * Math.PI) / 180;
-  const pipeDepth = bp.kind === 'half-pipe' ? (bp.height ?? 5.8) : 0;
-  const jumpHeight = bp.height ?? 8.5;
+  const pipeDepth = bp.kind === 'half-pipe' ? (bp.height ?? 5.0) : 0;
+  const jumpHeight = bp.height ?? 8.2;
+  const ROAD_Y = 0.042;
 
   const frames: StuntFrame[] = [];
   let sumX = 0;
@@ -214,7 +219,7 @@ export function buildStuntPieceFrames(
     const base = sampler.sampleAt(baseS);
 
     let px = base.x;
-    let py = 0.08;
+    let py = ROAD_Y;
     let pz = base.z;
     let tx = base.tx;
     let ty = 0;
@@ -224,22 +229,34 @@ export function buildStuntPieceFrames(
     let uz = 0;
     let bankAngle = 0;
     let isGap = false;
+    let framePipeDepth = 0;
+    // Smoothly taper guardrail height from 0 at entry/exit so no barrier wall pops out of the road
+    const railEnv = smoothstep01(u / 0.12) * smoothstep01((1 - u) / 0.12);
+    const frameRailH = guardrailHeight * (bp.kind === 'gap-jump' ? 0.6 + 0.4 * railEnv : railEnv);
 
     if (bp.kind === 'loop') {
       // Single continuous reference frame across entry (0..0.14), 360° circle (0.14..0.86),
-      // and exit (0.86..1.0) so p(0.14-) == p(0.14+) and p(0.86-) == p(0.86+) with smooth C1 tangents.
+      // and exit (0.86..1.0), seamlessly anchored onto exact road start/end points at u=0 and u=1.
       const midS = sampler.wrapS(startS + length * 0.5);
       const mid = sampler.sampleAt(midS);
-      const loopCenterY = loopRadius + 0.45;
+      const startPt = sampler.sampleAt(startS);
+      const endPt = sampler.sampleAt(endS);
+      const loopCenterY = loopRadius + ROAD_Y + 0.48;
       const entrySpan = Math.max(18, loopRadius * 1.4);
 
       const evalLoopPos = (uu: number): [number, number, number] => {
         const lat = (smoothstep01(uu) - 0.5) * loopOffset;
         if (uu < 0.14) {
           const k = Math.max(0, uu / 0.14);
+          const blend = smoothstep01(k);
           const fwd = -entrySpan * (1 - k);
-          const y = 0.08 + 0.37 * smoothstep01(k);
-          return [mid.x + mid.tx * fwd + mid.nx * lat, y, mid.z + mid.tz * fwd + mid.nz * lat];
+          const loopAnchorX = mid.x + mid.tx * fwd + mid.nx * lat;
+          const loopAnchorZ = mid.z + mid.tz * fwd + mid.nz * lat;
+          // At k=0 sit flush on exact road centerline (startPt), smoothly blending into loop entry tangent
+          const x = startPt.x + (loopAnchorX - startPt.x) * blend;
+          const z = startPt.z + (loopAnchorZ - startPt.z) * blend;
+          const y = ROAD_Y + 0.48 * blend;
+          return [x, y, z];
         }
         if (uu <= 0.86) {
           const lu = (uu - 0.14) / 0.72;
@@ -249,9 +266,15 @@ export function buildStuntPieceFrames(
           return [mid.x + mid.tx * fwd + mid.nx * lat, y, mid.z + mid.tz * fwd + mid.nz * lat];
         }
         const k = Math.min(1, (uu - 0.86) / 0.14);
+        const blend = smoothstep01(k);
         const fwd = entrySpan * k;
-        const y = 0.45 - 0.37 * smoothstep01(k);
-        return [mid.x + mid.tx * fwd + mid.nx * lat, y, mid.z + mid.tz * fwd + mid.nz * lat];
+        const loopAnchorX = mid.x + mid.tx * fwd + mid.nx * lat;
+        const loopAnchorZ = mid.z + mid.tz * fwd + mid.nz * lat;
+        // Smoothly merge back onto exact road centerline (endPt) at k=1
+        const x = loopAnchorX + (endPt.x - loopAnchorX) * blend;
+        const z = loopAnchorZ + (endPt.z - loopAnchorZ) * blend;
+        const y = ROAD_Y + 0.48 * (1 - blend);
+        return [x, y, z];
       };
 
       [px, py, pz] = evalLoopPos(u);
@@ -277,56 +300,56 @@ export function buildStuntPieceFrames(
         [ux, uy, uz] = normalize3(...cross3(rxTmp, ryTmp, rzTmp, tx, ty, tz));
       }
     } else if (bp.kind === 'corkscrew') {
-      // Helical 360° barrel roll with steady forward progression and modest lift
-      const rollEnv = smoothstep01(Math.min(1, u / 0.12)) * smoothstep01(Math.min(1, (1 - u) / 0.12));
+      // Helical 360° barrel roll with smooth flush ground entry & exit
+      const rollEnv = smoothstep01(Math.min(1, u / 0.18)) * smoothstep01(Math.min(1, (1 - u) / 0.18));
       const rollRad = u * Math.PI * 2;
       const liftR = (bp.radius ?? 9.5) * rollEnv;
-      py = 0.12 + (1 - Math.cos(rollRad)) * liftR * 0.65 + rollEnv * 3.5;
-      px = base.x + base.nx * Math.sin(rollRad) * liftR * 0.45;
-      pz = base.z + base.nz * Math.sin(rollRad) * liftR * 0.45;
-      bankAngle = rollRad * (jitterSign > 0 ? 1 : -1);
+      py = ROAD_Y + (1 - Math.cos(rollRad)) * liftR * 0.62 + rollEnv * 1.4;
+      px = base.x + base.nx * Math.sin(rollRad) * liftR * 0.35;
+      pz = base.z + base.nz * Math.sin(rollRad) * liftR * 0.35;
+      bankAngle = rollRad * (jitterSign > 0 ? 1 : -1) * smoothstep01(Math.min(1, u / 0.08)) * smoothstep01(Math.min(1, (1 - u) / 0.08));
       [ux, uy, uz] = rotateAroundAxis(0, 1, 0, base.tx, 0, base.tz, bankAngle);
-      const slopeY = Math.sin(rollRad) * (Math.PI * 2) * liftR * 0.65 / Math.max(1, length);
+      const slopeY = (Math.sin(rollRad) * (Math.PI * 2) * liftR * 0.62) / Math.max(1, length);
       [tx, ty, tz] = normalize3(base.tx, slopeY, base.tz);
     } else if (bp.kind === 'banked-wall') {
-      // Steep wall ride (75°..110°) with smooth entry/exit transitions
-      const env = smoothstep01(u / 0.22) * smoothstep01((1 - u) / 0.22);
+      // Steep wall ride (75°..110°) smoothly rising out of the flat road
+      const env = smoothstep01(u / 0.24) * smoothstep01((1 - u) / 0.24);
       bankAngle = targetBankRad * env * jitterSign;
-      py = 0.08 + env * 5.2;
-      px = base.x + base.nx * env * jitterSign * 3.2;
-      pz = base.z + base.nz * env * jitterSign * 3.2;
+      py = ROAD_Y + env * 2.6;
+      px = base.x + base.nx * env * jitterSign * 1.8;
+      pz = base.z + base.nz * env * jitterSign * 1.8;
       [ux, uy, uz] = rotateAroundAxis(0, 1, 0, base.tx, 0, base.tz, bankAngle);
     } else if (bp.kind === 'half-pipe') {
-      // Elevated trough deck (cross-section concavity applied in mesh builder & surface sampler)
-      const env = smoothstep01(u / 0.16) * smoothstep01((1 - u) / 0.16);
-      py = 0.08 + env * 0.5;
-      // Keep centerline normal upright; lateral tilting happens dynamically across halfWidth
+      // Smoothly morphing U-trough: completely flat road at u=0 and u=1, full bowl in middle
+      const env = smoothstep01(u / 0.22) * smoothstep01((1 - u) / 0.22);
+      py = ROAD_Y;
+      framePipeDepth = pipeDepth * env;
       ux = 0;
       uy = 1;
       uz = 0;
     } else if (bp.kind === 'twisted-ribbon') {
-      // 180° roll to upside-down road and back to upright
+      // 180° roll to upside-down road and back to upright, flush at both ends
       const twist = smoothstep01(u / 0.34) * (1 - smoothstep01((u - 0.66) / 0.34));
       bankAngle = Math.PI * twist * jitterSign;
-      py = 0.15 + twist * (bp.height ?? 14.5);
+      py = ROAD_Y + twist * (bp.height ?? 13.5);
       [ux, uy, uz] = rotateAroundAxis(0, 1, 0, base.tx, 0, base.tz, bankAngle);
     } else if (bp.kind === 'gap-jump') {
       // Launch ramp (0..0.34), open airborne gap (0.34..0.64), forgiving landing ramp (0.64..1.0)
       if (u < 0.34) {
         const k = u / 0.34;
-        py = 0.08 + Math.pow(k, 1.45) * jumpHeight;
-        const slope = (1.45 * Math.pow(Math.max(0.01, k), 0.45) * jumpHeight) / (0.34 * length);
+        py = ROAD_Y + Math.pow(k, 1.55) * jumpHeight;
+        const slope = (1.55 * Math.pow(Math.max(0.01, k), 0.55) * jumpHeight) / (0.34 * length);
         [tx, ty, tz] = normalize3(base.tx, slope, base.tz);
         [ux, uy, uz] = normalize3(-base.tx * slope, 1, -base.tz * slope);
       } else if (u < 0.64) {
         isGap = true;
         const k = (u - 0.34) / 0.3;
-        py = 0.08 + jumpHeight * (1 - k * 0.35);
+        py = ROAD_Y + jumpHeight * (1 - k * 0.35);
       } else {
         const k = (u - 0.64) / 0.36;
         const landH = jumpHeight * 0.65;
-        py = 0.08 + Math.pow(1 - k, 1.35) * landH;
-        const slope = (-1.35 * Math.pow(Math.max(0.01, 1 - k), 0.35) * landH) / (0.36 * length);
+        py = ROAD_Y + Math.pow(1 - k, 1.45) * landH;
+        const slope = (-1.45 * Math.pow(Math.max(0.01, 1 - k), 0.45) * landH) / (0.36 * length);
         [tx, ty, tz] = normalize3(base.tx, slope, base.tz);
         [ux, uy, uz] = normalize3(-base.tx * slope, 1, -base.tz * slope);
       }
@@ -360,9 +383,10 @@ export function buildStuntPieceFrames(
       uy,
       uz,
       halfWidth,
-      guardrailHeight,
+      guardrailHeight: frameRailH,
       bankAngle,
       isGap,
+      pipeDepth: framePipeDepth,
     });
   }
 
@@ -370,11 +394,17 @@ export function buildStuntPieceFrames(
   const centerX = sumX * inv;
   const centerZ = sumZ * inv;
   let maxDistSq = 0;
-  for (const f of frames) {
+  let arcLength = 0;
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
     const dx = f.x - centerX;
     const dz = f.z - centerZ;
     const dSq = dx * dx + dz * dz;
     if (dSq > maxDistSq) maxDistSq = dSq;
+    if (i > 0) {
+      const p = frames[i - 1];
+      arcLength += Math.hypot(f.x - p.x, f.y - p.y, f.z - p.z);
+    }
   }
 
   return {
@@ -383,6 +413,7 @@ export function buildStuntPieceFrames(
     startS,
     endS,
     length,
+    arcLength: Math.max(length, arcLength),
     halfWidth,
     guardrailHeight,
     frames,
@@ -542,11 +573,12 @@ export function sampleStuntSurface(
   const halfWidth = a.halfWidth + (b.halfWidth - a.halfWidth) * t;
 
   let surfY = fy;
-  if (bestPiece.kind === 'half-pipe' && bestPiece.pipeDepth > 0) {
+  const activePipeDepth = a.pipeDepth + (b.pipeDepth - a.pipeDepth) * t;
+  if (bestPiece.kind === 'half-pipe' && activePipeDepth > 0.001) {
     const normLat = Math.max(-1, Math.min(1, lateral / halfWidth));
-    surfY += normLat * normLat * bestPiece.pipeDepth;
+    surfY += normLat * normLat * activePipeDepth;
     // Tilt normal inward along parabolic U-ramp walls
-    const slopeLat = (2 * normLat * bestPiece.pipeDepth) / halfWidth;
+    const slopeLat = (2 * normLat * activePipeDepth) / halfWidth;
     [nx, ny, nz] = normalize3(-rx * slopeLat, 1, -rz * slopeLat);
   }
 
@@ -605,6 +637,77 @@ export function findNearestBoostPad(
 }
 
 /**
+ * Interpolates a stunt piece's exact 3D frame at normalized parameter u in [0, 1].
+ */
+export function sampleStuntFrameAtU(piece: StuntPieceData, uRaw: number): StuntFrame {
+  const frames = piece.frames;
+  const u = Math.max(0, Math.min(1, uRaw));
+  const fIdx = u * (frames.length - 1);
+  const i0 = Math.floor(fIdx);
+  const i1 = Math.min(frames.length - 1, i0 + 1);
+  const t = fIdx - i0;
+  const a = frames[i0];
+  const b = frames[i1];
+  const [tx, ty, tz] = normalize3(
+    a.tx + (b.tx - a.tx) * t,
+    a.ty + (b.ty - a.ty) * t,
+    a.tz + (b.tz - a.tz) * t,
+  );
+  const [rx, ry, rz] = normalize3(
+    a.rx + (b.rx - a.rx) * t,
+    a.ry + (b.ry - a.ry) * t,
+    a.rz + (b.rz - a.rz) * t,
+  );
+  const [ux, uy, uz] = normalize3(
+    a.ux + (b.ux - a.ux) * t,
+    a.uy + (b.uy - a.uy) * t,
+    a.uz + (b.uz - a.uz) * t,
+  );
+  return {
+    u,
+    s: a.s + (b.s - a.s) * t,
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    z: a.z + (b.z - a.z) * t,
+    tx,
+    ty,
+    tz,
+    rx,
+    ry,
+    rz,
+    ux,
+    uy,
+    uz,
+    halfWidth: a.halfWidth + (b.halfWidth - a.halfWidth) * t,
+    guardrailHeight: a.guardrailHeight + (b.guardrailHeight - a.guardrailHeight) * t,
+    bankAngle: a.bankAngle + (b.bankAngle - a.bankAngle) * t,
+    isGap: a.isGap || b.isGap,
+    pipeDepth: a.pipeDepth + (b.pipeDepth - a.pipeDepth) * t,
+  };
+}
+
+/**
+ * Checks whether circuit arc length `s` falls inside any stunt piece footprint
+ * (optionally restricted to grounded stunts like half-pipe / gap-jump).
+ */
+export function isArcInStuntZone(
+  stunts: readonly StuntPieceData[] | undefined,
+  totalLength: number,
+  s: number,
+  margin = 0,
+  kinds?: readonly StuntPieceKind[],
+): boolean {
+  if (!stunts || stunts.length === 0) return false;
+  for (let i = 0; i < stunts.length; i++) {
+    const st = stunts[i];
+    if (kinds && !kinds.includes(st.kind)) continue;
+    const rel = wrapDeltaS(s, st.startS, totalLength);
+    if (rel >= -margin && rel <= st.length + margin) return true;
+  }
+  return false;
+}
+
+/**
  * Single-source cross-section point evaluator shared between rendered Three.js deck
  * meshes and Jolt WASM collision triangles so curved half-pipes match exactly.
  */
@@ -614,7 +717,8 @@ export function getStuntCrossSectionPoint(
   sNorm: number,
   extraOffset = 0,
 ): [number, number, number] {
-  const depth = piece.kind === 'half-pipe' ? sNorm * sNorm * piece.pipeDepth : 0;
+  const activeDepth = piece.kind === 'half-pipe' ? frame.pipeDepth : 0;
+  const depth = sNorm * sNorm * activeDepth;
   const lat = sNorm * (frame.halfWidth + extraOffset);
   return [
     frame.x + frame.rx * lat + frame.ux * depth,

@@ -41,6 +41,8 @@ export interface AiDriverInput {
   aiPersonality: AiPersonality;
   aiStuckTimer: number;
   surface?: SurfaceType;
+  onStuntKind?: string | null;
+  stuntId?: number | null;
 }
 
 export interface AiPeerRacer {
@@ -222,7 +224,8 @@ export function stepAiDriver(params: {
   const actualWorldSpeed = Math.hypot(r.vx, r.vz);
   const roadAlignDot = rfxInit * nearSelf.tx + rfzInit * nearSelf.tz;
 
-  if (!r.finished && !r.eliminated && elapsed > 1.8) {
+  const inLoopOrStunt = r.stuntId != null || r.onStuntKind === 'loop';
+  if (!r.finished && !r.eliminated && elapsed > 1.8 && !inLoopOrStunt) {
     const offRoad = currentlyOnShortcut
       ? Math.abs(nearSc!.lateral) > (track.shortcut?.roadHalfWidth ?? 7.4) + 3.5
       : Math.abs(nearSelf.lateral) > track.roadHalfWidth + 4.5;
@@ -269,6 +272,8 @@ export function stepAiDriver(params: {
         r.aiStuckTimer = Math.max(1.0, r.aiStuckTimer - dt * 0.5);
       }
     }
+  } else if (inLoopOrStunt) {
+    r.aiStuckTimer = 0;
   }
 
   // 2. Dual-horizon corner curvature lookahead + out-in-out racing line
@@ -514,10 +519,12 @@ export function stepAiDriver(params: {
 
   // Corner braking & exit speed calculation scaled by surface & weather grip
   const combinedCurve = cornerSharpness;
-  const sharpTurnPenalty = Math.max(
-    0.62,
-    1 - combinedCurve * (0.42 / (prof.cornerConfidence * aiSurfaceMult)) - Math.abs(yawDiff) * 0.25,
-  );
+  const sharpTurnPenalty = inLoopOrStunt
+    ? 1.0
+    : Math.max(
+        0.62,
+        1 - combinedCurve * (0.42 / (prof.cornerConfidence * aiSurfaceMult)) - Math.abs(yawDiff) * 0.25,
+      );
 
   // Strategic corner-exit & overtake nitro deployment with single lockout hysteresis update
   const spec = getCarSpec(r.carId);
@@ -553,14 +560,17 @@ export function stepAiDriver(params: {
 
   // Ensure AI maintains healthy entry momentum through upcoming stunts & boost pads
   let stuntMinSpeed = 0;
+  if (inLoopOrStunt) {
+    stuntMinSpeed = Math.max(stuntMinSpeed, TUNING.stunt.invertedStickSpeed * 1.55);
+  }
   if (track.stunts && track.stunts.length > 0) {
     for (let si = 0; si < track.stunts.length; si++) {
       const st = track.stunts[si];
       const distToStart = wrapDistance(st.startS - r.trackS, track.totalLength);
       const insideStunt = distToStart > track.totalLength - st.length;
-      if (distToStart < 55 || insideStunt) {
+      if (distToStart < 85 || insideStunt) {
         if (st.kind === 'loop' || st.kind === 'corkscrew' || st.kind === 'twisted-ribbon' || st.kind === 'gap-jump') {
-          stuntMinSpeed = Math.max(stuntMinSpeed, TUNING.stunt.invertedStickSpeed * 1.18);
+          stuntMinSpeed = Math.max(stuntMinSpeed, TUNING.stunt.invertedStickSpeed * (st.kind === 'loop' ? 1.5 : 1.25));
         }
       }
     }
@@ -580,7 +590,7 @@ export function stepAiDriver(params: {
     ? 10
     : Math.min(maxAllowedSpeed, Math.max(stuntMinSpeed, Math.min(rawTargetSpeed, blockedCapSpeed)));
 
-  const accel = r.speed < targetSpeed ? (r.isBoosting ? 36 : 22 * diffMult * gripSpeedScale) : 28;
+  const accel = r.speed < targetSpeed ? (r.isBoosting || inLoopOrStunt ? 38 : 22 * diffMult * gripSpeedScale) : 28;
   if (r.speed < targetSpeed) r.speed = Math.min(targetSpeed, r.speed + accel * dt);
   else r.speed = Math.max(targetSpeed, r.speed - accel * dt);
 

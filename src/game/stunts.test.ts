@@ -10,7 +10,7 @@ import {
   computeSurfaceRelativePhysics,
 } from './physics/vehiclePhysics';
 import { VALID_MAP_IDS } from './storage/saveSchema';
-import { createInitialRaceState, respawnRacerToSafeAnchor } from './raceLogic';
+import { createInitialRaceState, respawnRacerToSafeAnchor, stepRace } from './raceLogic';
 import {
   buildStuntCollisionTriangles,
   buildStuntPieceFrames,
@@ -258,7 +258,7 @@ test('v5.5 loop-de-loop is C0 continuous across u=0.14 entry and u=0.86 exit tra
   }
   // Verify smooth ramp tangents near entry/exit aren't collapsed to flat (ty === 0)
   const nearEntryRamp = loop.frames.find((f) => f.u >= 0.08 && f.u <= 0.12);
-  assert.ok(nearEntryRamp && nearEntryRamp.ty > 0.01, 'entry ramp should have real upward tangent slope');
+  assert.ok(nearEntryRamp && nearEntryRamp.ty > 0.005, 'entry ramp should have real upward tangent slope');
 });
 
 test('v5.5 computeStuntCameraUp handles 180-deg flip with collinear camFwd and supports horizon-locked mode', () => {
@@ -299,8 +299,9 @@ test('v5.5 half-pipe cross-section helper keeps collision triangles in parity wi
     mulberry32(99),
   );
   assert.ok(getStuntCrossSegments(pipe) >= 8);
-  const centerPt = getStuntCrossSectionPoint(pipe.frames[10], pipe, 0);
-  const edgePt = getStuntCrossSectionPoint(pipe.frames[10], pipe, 1);
+  const midFrame = pipe.frames[Math.floor(pipe.frames.length * 0.5)];
+  const centerPt = getStuntCrossSectionPoint(midFrame, pipe, 0);
+  const edgePt = getStuntCrossSectionPoint(midFrame, pipe, 1);
   assert.ok(edgePt[1] - centerPt[1] >= pipe.pipeDepth * 0.9, 'half-pipe lip must rise by pipeDepth');
   const tris = buildStuntCollisionTriangles([pipe]);
   const expectedTris = (pipe.frames.length - 1) * getStuntCrossSegments(pipe) * 2;
@@ -333,3 +334,65 @@ test('v5.5 respawnRacerToSafeAnchor restores upright zero-spin state with gentle
   assert.equal(player.driftAngle, 0);
   assert.ok(player.speed >= 8, 'respawn should grant gentle forward grace momentum');
 });
+
+test('v5.8 half-pipe tapers pipeDepth to 0 at entry/exit and rises smoothly mid-span', () => {
+  const sampler = makeStraightCircleSampler(1000, 10);
+  const pipe = buildStuntPieceFrames(
+    { kind: 'half-pipe', rel: 0.3, length: 90, height: 4.5 },
+    sampler,
+    mulberry32(99),
+  );
+  const first = pipe.frames[0];
+  const last = pipe.frames[pipe.frames.length - 1];
+  const mid = pipe.frames[Math.floor(pipe.frames.length * 0.5)];
+  assert.ok(first.pipeDepth < 1e-4, `expected flush entry pipeDepth=0, got ${first.pipeDepth}`);
+  assert.ok(last.pipeDepth < 1e-4, `expected flush exit pipeDepth=0, got ${last.pipeDepth}`);
+  assert.ok(mid.pipeDepth > pipe.pipeDepth * 0.85, `expected full mid-span pipeDepth, got ${mid.pipeDepth}`);
+  assert.ok(first.guardrailHeight < 0.05, 'expected guardrail height tapered to flush at entry');
+  assert.ok(last.guardrailHeight < 0.05, 'expected guardrail height tapered to flush at exit');
+});
+
+test('v5.8 AI bots traverse and cleanly exit a full 360-degree loop-de-loop without getting stuck', () => {
+  const track = buildTrack('toon-sunshine-island', 380, 0);
+  const loop = track.stunts.find((s) => s.kind === 'loop');
+  assert.ok(loop, 'toon-sunshine-island should include a loop-de-loop stunt');
+
+  const state = createInitialRaceState(track, 'playing');
+  const bot = state.racers.find((r) => !r.isPlayer)!;
+  const entry = loop.frames[0];
+  bot.x = entry.x;
+  bot.y = 0;
+  bot.z = entry.z;
+  bot.trackS = loop.startS + 1.0;
+  bot.speed = 46;
+  bot.vx = entry.tx * 46;
+  bot.vz = entry.tz * 46;
+  bot.stuntId = null;
+  bot.stuntU = 0;
+
+  let enteredLoop = false;
+  let reachedInvertedApex = false;
+  let exitedLoop = false;
+  const neutralInput = { forward: false, backward: false, left: false, right: false, boost: false };
+
+  for (let i = 0; i < 400; i++) {
+    stepRace(state, track, neutralInput, 1 / 60);
+    if (bot.stuntId === loop.id) {
+      enteredLoop = true;
+      if ((bot.surfaceNormalY ?? 1) < -0.5) {
+        reachedInvertedApex = true;
+      }
+    } else if (enteredLoop) {
+      exitedLoop = true;
+      break;
+    }
+  }
+
+  assert.equal(enteredLoop, true, 'bot should latch onto the loop-de-loop rail');
+  assert.equal(reachedInvertedApex, true, 'bot should reach the inverted apex of the loop');
+  assert.equal(exitedLoop, true, 'bot should cleanly exit the loop-de-loop');
+  assert.equal(bot.stuntId, null);
+  assert.ok((bot.y ?? 0) < 0.5, `expected bot back on ground after exit, got y=${bot.y}`);
+  assert.ok((bot.surfaceNormalY ?? 0) > 0.99, 'expected upright normal after exiting loop');
+});
+

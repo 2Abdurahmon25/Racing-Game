@@ -1050,7 +1050,7 @@ export class DesertRaceEngine {
     ) {
       this.physicsBackend.loadStuntTriangles?.(buildStuntCollisionTriangles(this.track.stunts));
     }
-    this.stuntWorld = buildStuntWorld(this.track, this.worldGroup, this.isSoftwareGl);
+    this.stuntWorld = buildStuntWorld(this.track, this.worldGroup, this.isSoftwareGl, this.textures);
 
     this.blockadeMeshes = buildTrackAndRiverWorld(
       this.track,
@@ -2468,12 +2468,21 @@ export class DesertRaceEngine {
         const snx = replaySample ? 0 : (r.surfaceNormalX ?? 0);
         const sny = replaySample ? 1 : (r.surfaceNormalY ?? 1);
         const snz = replaySample ? 0 : (r.surfaceNormalZ ?? 0);
-        if (sny < 0.999) {
-          // Orthonormal basis alignment prevents 180-deg heading flips when inverted
+        const hasSurfFwd =
+          !replaySample &&
+          r.surfaceFwdX !== undefined &&
+          r.surfaceFwdY !== undefined &&
+          r.surfaceFwdZ !== undefined;
+        if (hasSurfFwd || sny < 0.999) {
+          // Orthonormal basis alignment prevents 180-deg heading flips and vertical-wall collapse
           this._stuntNormal.set(snx, sny, snz).normalize();
-          const f = forwardFromYaw(pose.yaw);
-          // Project heading onto plane perpendicular to surface normal (with safe fallback if collinear)
-          this._carFwd.set(f.fx, 0, f.fz);
+          if (hasSurfFwd) {
+            this._carFwd.set(r.surfaceFwdX!, r.surfaceFwdY!, r.surfaceFwdZ!);
+          } else {
+            const f = forwardFromYaw(pose.yaw);
+            this._carFwd.set(f.fx, 0, f.fz);
+          }
+          // Project forward onto plane perpendicular to surface normal (safe fallback if collinear)
           const proj = this._carFwd.dot(this._stuntNormal);
           this._carFwd.addScaledVector(this._stuntNormal, -proj);
           if (this._carFwd.lengthSq() < 1e-5) {
@@ -2784,18 +2793,75 @@ export class DesertRaceEngine {
 
       const baseFovOffset = this.cameraFovBase - 62;
       const surgeFov = p.isBoosting ? 9.5 + p.boostSurge * 4.5 : 0;
+      const py = p.y ?? 0;
+      const onLoopCamera =
+        p.surfaceFwdX !== undefined &&
+        p.surfaceFwdY !== undefined &&
+        p.surfaceFwdZ !== undefined;
+
+      // Full 3D orthonormal frame (fwd, up, right) when riding a loop-de-loop
+      let lfX = fx;
+      let lfY = 0;
+      let lfZ = fz;
+      let luX = 0;
+      let luY = 1;
+      let luZ = 0;
+      let lrX = nx;
+      let lrY = 0;
+      let lrZ = nz;
+      if (onLoopCamera) {
+        luX = p.surfaceNormalX ?? 0;
+        luY = p.surfaceNormalY ?? 1;
+        luZ = p.surfaceNormalZ ?? 0;
+        const uLen = Math.hypot(luX, luY, luZ) || 1;
+        luX /= uLen;
+        luY /= uLen;
+        luZ /= uLen;
+        lfX = p.surfaceFwdX!;
+        lfY = p.surfaceFwdY!;
+        lfZ = p.surfaceFwdZ!;
+        const fDotU = lfX * luX + lfY * luY + lfZ * luZ;
+        lfX -= luX * fDotU;
+        lfY -= luY * fDotU;
+        lfZ -= luZ * fDotU;
+        const fLen = Math.hypot(lfX, lfY, lfZ) || 1;
+        lfX /= fLen;
+        lfY /= fLen;
+        lfZ /= fLen;
+        // right = fwd x up
+        lrX = lfY * luZ - lfZ * luY;
+        lrY = lfZ * luX - lfX * luZ;
+        lrZ = lfX * luY - lfY * luX;
+        const rLen = Math.hypot(lrX, lrY, lrZ) || 1;
+        lrX /= rLen;
+        lrY /= rLen;
+        lrZ /= rLen;
+      }
 
       // 6 distinct camera perspectives with smooth critically-damped transitions (plus KeyV hold rear-view)
       if (this.rearViewHeld && this.state.phase === 'playing') {
         const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
-        this._desiredPos.set(p.x + carFx * 9.8, 3.8 + p.bodyHeave * 0.5, p.z + carFz * 9.8);
-        this._desiredLook.set(p.x - carFx * 20, 1.5, p.z - carFz * 20);
+        this._desiredPos.set(p.x + carFx * 9.8, py + 3.8 + p.bodyHeave * 0.5, p.z + carFz * 9.8);
+        this._desiredLook.set(p.x - carFx * 20, py + 1.5, p.z - carFz * 20);
         this.camBankAngle *= Math.exp(-10 * dt);
         targetFov = 62 + baseFovOffset + Math.min(1, speedNorm) * 5.0;
       } else if (this.chaseCameraPreset === 'hood') {
-        const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
-        this._desiredPos.set(p.x + carFx * 0.9, 1.46 + p.bodyHeave, p.z + carFz * 0.9);
-        this._desiredLook.set(p.x + carFx * 24, 1.32, p.z + carFz * 24);
+        if (onLoopCamera) {
+          this._desiredPos.set(
+            p.x + lfX * 0.9 + luX * (1.46 + p.bodyHeave),
+            py + lfY * 0.9 + luY * (1.46 + p.bodyHeave),
+            p.z + lfZ * 0.9 + luZ * (1.46 + p.bodyHeave),
+          );
+          this._desiredLook.set(
+            p.x + lfX * 24 + luX * 1.32,
+            py + lfY * 24 + luY * 1.32,
+            p.z + lfZ * 24 + luZ * 1.32,
+          );
+        } else {
+          const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
+          this._desiredPos.set(p.x + carFx * 0.9, py + 1.46 + p.bodyHeave, p.z + carFz * 0.9);
+          this._desiredLook.set(p.x + carFx * 24, py + 1.32, p.z + carFz * 24);
+        }
         this.camBankAngle *= Math.exp(-8 * dt);
         targetFov = 64 + baseFovOffset + Math.min(1, speedNorm) * 7.5 + surgeFov * 0.9 + this.gearShiftKick * 2.4;
       } else if (this.chaseCameraPreset === 'cockpit') {
@@ -2812,58 +2878,120 @@ export class DesertRaceEngine {
             : spec.bodyStyle === 'supercar' || spec.bodyStyle === 'hyper-ev'
             ? -0.05
             : 0;
-        const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
-        const carNx = -carFz;
-        const carNz = carFx;
         const eyeX = spec.bodyStyle === 'openwheel' ? 0 : -0.35;
-        this._desiredPos.set(
-          p.x - carFx * 0.06 + carNx * eyeX,
-          1.21 + cockOff + p.bodyHeave * 0.85,
-          p.z - carFz * 0.06 + carNz * eyeX,
-        );
-        this._desiredLook.set(
-          p.x + carFx * 22 + carNx * (eyeX * 0.72 + p.steerAngle * 3.0),
-          1.05 + cockOff + p.bodyPitch * 1.4,
-          p.z + carFz * 22 + carNz * (eyeX * 0.72 + p.steerAngle * 3.0),
-        );
+        if (onLoopCamera) {
+          const eyeH = 1.21 + cockOff + p.bodyHeave * 0.85;
+          const lookH = 1.05 + cockOff + p.bodyPitch * 1.4;
+          const lookLat = eyeX * 0.72 + p.steerAngle * 3.0;
+          this._desiredPos.set(
+            p.x - lfX * 0.06 + lrX * eyeX + luX * eyeH,
+            py - lfY * 0.06 + lrY * eyeX + luY * eyeH,
+            p.z - lfZ * 0.06 + lrZ * eyeX + luZ * eyeH,
+          );
+          this._desiredLook.set(
+            p.x + lfX * 22 + lrX * lookLat + luX * lookH,
+            py + lfY * 22 + lrY * lookLat + luY * lookH,
+            p.z + lfZ * 22 + lrZ * lookLat + luZ * lookH,
+          );
+        } else {
+          const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
+          const carNx = -carFz;
+          const carNz = carFx;
+          this._desiredPos.set(
+            p.x - carFx * 0.06 + carNx * eyeX,
+            py + 1.21 + cockOff + p.bodyHeave * 0.85,
+            p.z - carFz * 0.06 + carNz * eyeX,
+          );
+          this._desiredLook.set(
+            p.x + carFx * 22 + carNx * (eyeX * 0.72 + p.steerAngle * 3.0),
+            py + 1.05 + cockOff + p.bodyPitch * 1.4,
+            p.z + carFz * 22 + carNz * (eyeX * 0.72 + p.steerAngle * 3.0),
+          );
+        }
         const cockpitBank = THREE.MathUtils.clamp(-p.bodyRoll * 0.65 - p.driftAngle * 0.06, -0.08, 0.08);
         this.camBankAngle += (cockpitBank - this.camBankAngle) * (1 - Math.exp(-8.5 * dt));
         targetFov = 70 + baseFovOffset + Math.min(1, speedNorm) * 7.0 + surgeFov * 0.82 + this.gearShiftKick * 2.0;
       } else if (this.chaseCameraPreset === 'bumper') {
-        const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
-        this._desiredPos.set(p.x + carFx * 2.25, 0.78 + p.bodyHeave * 0.4, p.z + carFz * 2.25);
-        this._desiredLook.set(p.x + carFx * 28, 0.92, p.z + carFz * 28);
+        if (onLoopCamera) {
+          const bH = 0.78 + p.bodyHeave * 0.4;
+          this._desiredPos.set(
+            p.x + lfX * 2.25 + luX * bH,
+            py + lfY * 2.25 + luY * bH,
+            p.z + lfZ * 2.25 + luZ * bH,
+          );
+          this._desiredLook.set(
+            p.x + lfX * 28 + luX * 0.92,
+            py + lfY * 28 + luY * 0.92,
+            p.z + lfZ * 28 + luZ * 0.92,
+          );
+        } else {
+          const { fx: carFx, fz: carFz } = forwardFromYaw(p.yaw);
+          this._desiredPos.set(p.x + carFx * 2.25, py + 0.78 + p.bodyHeave * 0.4, p.z + carFz * 2.25);
+          this._desiredLook.set(p.x + carFx * 28, py + 0.92, p.z + carFz * 28);
+        }
         this.camBankAngle *= Math.exp(-9 * dt);
         targetFov = 68 + baseFovOffset + Math.min(1, speedNorm) * 9.0 + surgeFov + this.gearShiftKick * 2.8;
       } else if (this.chaseCameraPreset === 'cinematic') {
-        const sway = Math.sin(timeSec * 0.55) * 3.8 + p.driftAngle * 5.2;
-        const dist = 12.6 + Math.cos(timeSec * 0.4) * 1.4 + (p.isBoosting ? 2.2 : 0);
-        this._desiredPos.set(
-          p.x - fx * dist + nx * sway,
-          3.35 + Math.sin(timeSec * 0.7) * 0.45,
-          p.z - fz * dist + nz * sway,
-        );
-        this._desiredLook.set(p.x + fx * 11, 1.45, p.z + fz * 11);
+        if (onLoopCamera) {
+          const dist = 10.6;
+          const sway = Math.sin(timeSec * 0.55) * 1.4;
+          this._desiredPos.set(
+            p.x - lfX * dist + lrX * sway + luX * 3.8,
+            py - lfY * dist + lrY * sway + luY * 3.8,
+            p.z - lfZ * dist + lrZ * sway + luZ * 3.8,
+          );
+          this._desiredLook.set(
+            p.x + lfX * 14 + luX * 1.5,
+            py + lfY * 14 + luY * 1.5,
+            p.z + lfZ * 14 + luZ * 1.5,
+          );
+        } else {
+          const sway = Math.sin(timeSec * 0.55) * 3.8 + p.driftAngle * 5.2;
+          const dist = 12.6 + Math.cos(timeSec * 0.4) * 1.4 + (p.isBoosting ? 2.2 : 0);
+          this._desiredPos.set(
+            p.x - fx * dist + nx * sway,
+            py + 3.35 + Math.sin(timeSec * 0.7) * 0.45,
+            p.z - fz * dist + nz * sway,
+          );
+          this._desiredLook.set(p.x + fx * 11, py + 1.45, p.z + fz * 11);
+        }
         const cineBank = THREE.MathUtils.clamp(-p.driftAngle * 0.14 - Math.sin(timeSec * 0.55) * 0.03, -0.12, 0.12);
         this.camBankAngle += (cineBank - this.camBankAngle) * (1 - Math.exp(-5.0 * dt));
         targetFov = 54 + baseFovOffset + Math.min(1, speedNorm) * 8.0 + surgeFov * 1.15;
       } else {
         const isFar = this.chaseCameraPreset === 'far';
-        const driftSwing = p.driftAngle * (isFar ? 4.0 : 3.4) * Math.min(1, speedNorm * 1.1);
-        const dist =
-          (isFar ? 13.8 : 10.8) +
-          speedNorm * 1.1 +
-          (p.isBoosting ? 1.55 + p.boostSurge * 0.65 : 0) +
-          this.gearShiftKick * 0.65;
-        const camH = (isFar ? 5.65 : 4.65) - speedNorm * 0.35 + (p.inWater ? 0.25 : 0);
+        const driftSwing = onLoopCamera
+          ? 0
+          : p.driftAngle * (isFar ? 4.0 : 3.4) * Math.min(1, speedNorm * 1.1);
+        const dist = onLoopCamera
+          ? (isFar ? 11.4 : 9.2) + (p.isBoosting ? 0.9 : 0)
+          : (isFar ? 13.8 : 10.8) +
+            speedNorm * 1.1 +
+            (p.isBoosting ? 1.55 + p.boostSurge * 0.65 : 0) +
+            this.gearShiftKick * 0.65;
+        const camH = onLoopCamera
+          ? isFar
+            ? 4.3
+            : 3.4
+          : (isFar ? 5.65 : 4.65) - speedNorm * 0.35 + (p.inWater ? 0.25 : 0);
 
-        const py = p.y ?? 0;
         const upX = p.surfaceNormalX ?? 0;
         const upY = p.surfaceNormalY ?? 1;
         const upZ = p.surfaceNormalZ ?? 0;
-        const onSteepStunt = upY < 0.85 || py > 1.5;
+        const onSteepStunt = onLoopCamera || upY < 0.85 || py > 1.5;
 
-        if (onSteepStunt) {
+        if (onLoopCamera) {
+          this._desiredPos.set(
+            p.x - lfX * dist + luX * camH,
+            py - lfY * dist + luY * camH,
+            p.z - lfZ * dist + luZ * camH,
+          );
+          this._desiredLook.set(
+            p.x + lfX * 14 + luX * 1.6,
+            py + lfY * 14 + luY * 1.6,
+            p.z + lfZ * 14 + luZ * 1.6,
+          );
+        } else if (onSteepStunt) {
           this._desiredPos.set(
             p.x - fx * dist + nx * driftSwing + upX * camH,
             py + upY * camH,
@@ -2887,7 +3015,9 @@ export class DesertRaceEngine {
           );
         }
 
-        const desiredBank = THREE.MathUtils.clamp(-p.driftAngle * 0.095 - p.steerAngle * 0.045 * speedNorm, -0.09, 0.09);
+        const desiredBank = onLoopCamera
+          ? 0
+          : THREE.MathUtils.clamp(-p.driftAngle * 0.095 - p.steerAngle * 0.045 * speedNorm, -0.09, 0.09);
         this.camBankAngle += (desiredBank - this.camBankAngle) * (1 - Math.exp(-6.5 * dt));
 
         targetFov =
@@ -2896,12 +3026,19 @@ export class DesertRaceEngine {
           Math.min(1, speedNorm) * 6.5 +
           surgeFov +
           ((p.boostPadTimer ?? 0) > 0 ? 7.5 : 0) +
-          Math.min(3.5, Math.abs(p.driftAngle) * 5.0) +
+          (onLoopCamera ? 4.5 : Math.min(3.5, Math.abs(p.driftAngle) * 5.0)) +
           this.gearShiftKick * 2.8;
       }
     }
 
-    const smoothRate = this.state.phase === 'garage' ? 20 : 9.2 * this.cameraSmoothScale;
+    const onLoopCam =
+      this.state.phase === 'playing' &&
+      !this.rearViewHeld &&
+      p.surfaceFwdX !== undefined &&
+      p.surfaceFwdY !== undefined &&
+      p.surfaceFwdZ !== undefined;
+    const baseSmoothRate = this.state.phase === 'garage' ? 20 : 9.2 * this.cameraSmoothScale;
+    const smoothRate = onLoopCam ? Math.max(baseSmoothRate, 18) : baseSmoothRate;
     const alpha = 1 - Math.exp(-smoothRate * dt);
     this.camPos.lerp(this._desiredPos, alpha);
     this.camLook.lerp(this._desiredLook, alpha);
@@ -2967,7 +3104,7 @@ export class DesertRaceEngine {
       this.camUpVec,
       targetUpVec,
       dt,
-      8.0,
+      onLoopCam ? 10.0 : 8.0,
       0,
       undefined,
       isHorizonLocked,

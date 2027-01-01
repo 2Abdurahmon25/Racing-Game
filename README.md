@@ -1,4 +1,4 @@
-# Salmon Drift — v5.7
+# Salmon Drift — v5.8
 
 A browser-based 3D drift-racing game built with **React 19 + TypeScript + Vite + Three.js (r188)**.
 Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds and continuous **3D stunt sections**) with **26 customizable cars** (including the flagship **HYPERION ULTRA-X**), **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and deterministic **Standard Drift** physics (with optional **Jolt Physics WebAssembly** beta backend).
@@ -20,7 +20,13 @@ The production build uses relative asset URLs (`base: './'`) so it deploys clean
 
 ---
 
-## Release Highlights (v3.5 – v5.7)
+## Release Highlights (v3.5 – v5.8)
+
+### v5.8 — Road-Blended Stunts, Flush Curbs, AI Loop Traversal & 3D Loop Camera
+- **Seamless Road-Matched Stunts (`src/game/stunts.ts`, `src/game/stuntBuilder.ts`)**: Replaced floating untextured stunt shells and towering cyan side panels with road-matched asphalt textures, solid tapered concrete undersides/fascia, and low-profile tapered guardrails with subtle painted trim. Half-pipes now taper `pipeDepth` smoothly from `0` at entry/exit to full U-bowl depth mid-span.
+- **Road Surface & Curb Polish (`src/game/roadSurface.ts`)**: Switched apex curbs from gapped blocks to continuous flush segments, lowered/smoothed road shoulders, and suppressed overlapping curbs, sidewalks, rumble strips, crosswalks, lane arrows, studs, and flat road stripes across stunt transition zones.
+- **True 3D Loop-de-Loop Traversal for AI Bots & Player (`src/game/raceLogic.ts`, `src/game/ai/aiController.ts`)**: Replaced 2D XZ loop driving with arc-length `stuntU` rail coupling, monotonic `trackS` progress tracking, elevation-gated car collisions, and loop-aware AI acceleration with 2D stuck-recovery disabled inside loops so bots cleanly clear every 360° loop.
+- **Loop-Aware 3D Camera & Rig Basis (`src/game/desertScene.ts`)**: Updated `syncRigs()` and all camera presets (`chase`, `far`, `hood`, `cockpit`, `bumper`, `cinematic`) to orient from the car’s true 3D `(forward, up, right)` basis inside loops with tighter clearance and faster smoothing so the camera stays cleanly inside the loop instead of clipping horizontally through the wall.
 
 ### v5.7 — Instant Start Race, Post-FX Effect Isolation & Physics Stability Fix
 - **18× Faster Race Start (`src/game/desertScene.ts`)**: Added `buildRigSignature()` caching so `resetState()` skips destroying and rebuilding all 6 car rigs (plus `optimizeObject3DTree()` vertex welding and shader recompilation) when the roster/car/customizations match the title screen. Also fired `onPhaseChange('playing')` immediately without stalling the click handler on a redundant synchronous `renderNow()`.

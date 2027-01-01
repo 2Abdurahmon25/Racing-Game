@@ -45,7 +45,7 @@ export function PauseModal({
       >
         <div>
           <span className="text-xs font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
-            Salmon Drift v5.7 · Paused
+            Salmon Drift v5.8 · Paused
           </span>
           <h2 className="font-display mt-0.5 text-3xl font-bold tracking-tight text-white">
             Paused

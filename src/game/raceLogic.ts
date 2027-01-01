@@ -20,6 +20,7 @@ import {
 } from './physics/vehiclePhysics';
 import {
   findNearestBoostPad,
+  sampleStuntFrameAtU,
   sampleStuntSurface,
 } from './stunts';
 import {
@@ -124,6 +125,12 @@ export interface RacerState {
   surfaceNormalX?: number;
   surfaceNormalY?: number;
   surfaceNormalZ?: number;
+  surfaceFwdX?: number;
+  surfaceFwdY?: number;
+  surfaceFwdZ?: number;
+  stuntId?: number | null;
+  stuntU?: number;
+  stuntLat?: number;
   onStuntKind?: string | null;
   boostPadTimer?: number;
   boostPadCooldown?: number;
@@ -355,6 +362,9 @@ export function createInitialRaceState(
       surfaceNormalX: 0,
       surfaceNormalY: 1,
       surfaceNormalZ: 0,
+      stuntId: null,
+      stuntU: 0,
+      stuntLat: 0,
       onStuntKind: null,
       boostPadTimer: 0,
       boostPadCooldown: 0,
@@ -427,6 +437,9 @@ export function createInitialRaceState(
     surfaceNormalX: 0,
     surfaceNormalY: 1,
     surfaceNormalZ: 0,
+    stuntId: null,
+    stuntU: 0,
+    stuntLat: 0,
     onStuntKind: null,
     boostPadTimer: 0,
     boostPadCooldown: 0,
@@ -485,13 +498,19 @@ function updateProgress(
   track: TrackData,
   elapsed: number,
   totalLaps: number,
+  overrideS?: number,
 ): { lapCompleted: boolean; finishedRace: boolean } {
   const nearest = findNearestTrackPoint(track, racer.x, racer.z, racer.trackIndex);
   const nearSc = findNearestShortcutPoint(track, racer.x, racer.z);
-  const effectiveS = racer.onShortcut && nearSc?.onShortcut ? nearSc.mainS : nearest.s;
+  const effectiveS =
+    overrideS !== undefined
+      ? overrideS
+      : racer.onShortcut && nearSc?.onShortcut
+        ? nearSc.mainS
+        : nearest.s;
   racer.trackIndex = nearest.index;
   racer.trackS = effectiveS;
-  racer.cachedLateral = nearest.lateral;
+  racer.cachedLateral = overrideS !== undefined ? (racer.stuntLat ?? nearest.lateral) : nearest.lateral;
 
   const finishLineS = 32;
   const prevRel = racer.prevLapProgress ?? racer.lapProgress;
@@ -813,134 +832,262 @@ export function stepRace(
       }
     }
 
-    // v5.1: Stunt track 3D surface normal, artificial downforce & gravity detachment
-    const activeStunt =
+    // v5.8: True 3D arc-length coupling for Loop-de-Loops so both player & AI bots travel smoothly
+    // around the full 360° circle without 2D teleporting, sideways heading collapse, or getting stuck.
+    let onLoopRail = false;
+    const loopStunt =
       track.stunts && track.stunts.length > 0
-        ? sampleStuntSurface(track.stunts, track.totalLength, r.trackS, r.x, r.y ?? 0, r.z)
+        ? (r.stuntId != null
+            ? track.stunts.find((st) => st.id === r.stuntId && st.kind === 'loop') ?? null
+            : track.stunts.find((st) => {
+                if (st.kind !== 'loop') return false;
+                if ((r.y ?? 0) > 4.0) return false;
+                const relS = wrapDistance(r.trackS - st.startS, track.totalLength);
+                return relS >= -2.5 && relS <= 14.0 && r.speed > 8;
+              }) ?? null)
         : null;
 
-    if (activeStunt) {
-      r.onStuntKind = activeStunt.kind;
-      const surfPhys = computeSurfaceRelativePhysics({
-        speed: r.speed,
-        surfaceNormal: { x: activeStunt.nx, y: activeStunt.ny, z: activeStunt.nz },
-        isGap: activeStunt.isGap,
-        boostPadActive: (r.boostPadTimer ?? 0) > 0,
-        dt,
-      });
+    if (loopStunt && (r.grounded !== false || r.stuntId === loopStunt.id)) {
+      if (r.stuntId !== loopStunt.id) {
+        const relS = Math.max(0, wrapDistance(r.trackS - loopStunt.startS, track.totalLength));
+        const initU = Math.max(0, Math.min(0.12, relS / loopStunt.length));
+        const initFrame = sampleStuntFrameAtU(loopStunt, initU);
+        const dx = r.x - initFrame.x;
+        const dy = (r.y ?? 0) - initFrame.y;
+        const dz = r.z - initFrame.z;
+        const railLimit = Math.max(2.5, initFrame.halfWidth - BUGGY_RADIUS * 0.85);
+        const lat = Math.max(-railLimit, Math.min(railLimit, dx * initFrame.rx + dy * initFrame.ry + dz * initFrame.rz));
+        r.stuntId = loopStunt.id;
+        r.stuntU = initU;
+        r.stuntLat = lat;
+      }
 
-      if (activeStunt.isGap) {
-        // Launch cleanly across open gap jump with parabolic arc
-        if (r.grounded && r.speed > 10) {
-          r.vy = Math.max(r.vy ?? 0, r.speed * activeStunt.launchUpMult);
+      // Ensure AI bots always carry enough momentum to clear the full 360° loop cleanly
+      let loopSpeed = r.speed;
+      if (!r.isPlayer && !r.finished && !r.eliminated) {
+        const botFloor = Math.max(TUNING.stunt.invertedStickSpeed * 1.48, 36);
+        if (loopSpeed < botFloor) {
+          loopSpeed = Math.min(spec.boostMaxSpeed * 0.96, loopSpeed + 42 * dt);
+          r.speed = loopSpeed;
         }
+      }
+
+      const curU = r.stuntU ?? 0;
+      const sampleCur = sampleStuntFrameAtU(loopStunt, curU);
+      const isSteepOrInverted = sampleCur.uy < 0.35;
+      const minStick = sampleCur.uy < -0.25 ? TUNING.stunt.invertedStickSpeed : TUNING.stunt.minLoopStickSpeed;
+
+      // Players who deliberately brake/stop upside-down still detach naturally under gravity
+      if (r.isPlayer && isSteepOrInverted && loopSpeed < minStick * 0.82 && (r.boostPadTimer ?? 0) <= 0) {
+        r.stuntId = null;
+        r.stuntU = 0;
+        r.surfaceFwdX = undefined;
+        r.surfaceFwdY = undefined;
+        r.surfaceFwdZ = undefined;
         r.grounded = false;
-        r.airborneTimer = (r.airborneTimer ?? 0) + dt;
-        r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
-        r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
-        const airAlign = 1 - Math.exp(-TUNING.stunt.airborneAlignRate * dt);
+        r.vy = -4;
+        r.onStuntKind = null;
+      } else {
+        onLoopRail = true;
+        r.onStuntKind = 'loop';
+        const nextU = curU + (Math.max(4, loopSpeed) * dt) / Math.max(loopStunt.length, loopStunt.arcLength);
+        if (nextU >= 1.0) {
+          // Clean seamless release onto exit road centerline
+          const exitSm = sampleTrackAt(track, loopStunt.endS);
+          const railLimit = Math.max(2.5, loopStunt.halfWidth - BUGGY_RADIUS * 0.85);
+          const lat = Math.max(-railLimit, Math.min(railLimit, r.stuntLat ?? 0));
+          const exitYaw = yawFromForward(exitSm.tx, exitSm.tz);
+          r.x = exitSm.x + exitSm.nx * lat;
+          r.z = exitSm.z + exitSm.nz * lat;
+          r.y = 0;
+          r.vy = 0;
+          r.grounded = true;
+          r.airborneTimer = 0;
+          r.yaw = exitYaw;
+          r.moveYaw = exitYaw;
+          r.vx = exitSm.tx * Math.max(12, loopSpeed);
+          r.vz = exitSm.tz * Math.max(12, loopSpeed);
+          r.speed = Math.max(12, loopSpeed);
+          r.trackS = loopStunt.endS;
+          r.surfaceNormalX = 0;
+          r.surfaceNormalY = 1;
+          r.surfaceNormalZ = 0;
+          r.surfaceFwdX = undefined;
+          r.surfaceFwdY = undefined;
+          r.surfaceFwdZ = undefined;
+          r.stuntId = null;
+          r.stuntU = 0;
+          r.stuntLat = 0;
+          r.onStuntKind = null;
+          r.aiStuckTimer = 0;
+        } else {
+          r.stuntU = nextU;
+          const f = sampleStuntFrameAtU(loopStunt, nextU);
+          const railLimit = Math.max(2.5, f.halfWidth - BUGGY_RADIUS * 0.85);
+          // Gentle lane control inside the loop while keeping smooth tracking
+          const steerLat = r.isPlayer
+            ? ((input.right ? 1 : 0) - (input.left ? 1 : 0)) * 7.5
+            : Math.max(-4.5, Math.min(4.5, (r.aiTargetLane - (r.stuntLat ?? 0)) * 1.8));
+          const lat = Math.max(-railLimit, Math.min(railLimit, (r.stuntLat ?? 0) + steerLat * dt));
+          r.stuntLat = lat;
+          r.x = f.x + f.rx * lat;
+          r.y = Math.max(0, f.y + f.ry * lat);
+          r.z = f.z + f.rz * lat;
+          r.vy = 0;
+          r.grounded = true;
+          r.airborneTimer = 0;
+          r.surfaceFwdX = f.tx;
+          r.surfaceFwdY = f.ty;
+          r.surfaceFwdZ = f.tz;
+          r.surfaceNormalX = f.ux;
+          r.surfaceNormalY = f.uy;
+          r.surfaceNormalZ = f.uz;
+          const horizLen = Math.hypot(f.tx, f.tz);
+          if (horizLen > 0.25) {
+            r.yaw = yawFromForward(f.tx / horizLen, f.tz / horizLen);
+            r.moveYaw = r.yaw;
+          }
+          r.vx = f.tx * loopSpeed;
+          r.vz = f.tz * loopSpeed;
+          r.trackS = ((loopStunt.startS + nextU * loopStunt.length) % track.totalLength + track.totalLength) % track.totalLength;
+          r.wrongWayTimer = 0;
+          r.offTrackTimer = 0;
+          r.aiStuckTimer = 0;
+        }
+      }
+    } else {
+      r.surfaceFwdX = undefined;
+      r.surfaceFwdY = undefined;
+      r.surfaceFwdZ = undefined;
+      // v5.1: Stunt track 3D surface normal, artificial downforce & gravity detachment (non-loop stunts)
+      const activeStunt =
+        track.stunts && track.stunts.length > 0
+          ? sampleStuntSurface(track.stunts, track.totalLength, r.trackS, r.x, r.y ?? 0, r.z)
+          : null;
+
+      if (activeStunt) {
+        r.onStuntKind = activeStunt.kind;
+        const surfPhys = computeSurfaceRelativePhysics({
+          speed: r.speed,
+          surfaceNormal: { x: activeStunt.nx, y: activeStunt.ny, z: activeStunt.nz },
+          isGap: activeStunt.isGap,
+          boostPadActive: (r.boostPadTimer ?? 0) > 0,
+          dt,
+        });
+
+        if (activeStunt.isGap) {
+          // Launch cleanly across open gap jump with parabolic arc
+          if (r.grounded && r.speed > 10) {
+            r.vy = Math.max(r.vy ?? 0, r.speed * activeStunt.launchUpMult);
+          }
+          r.grounded = false;
+          r.airborneTimer = (r.airborneTimer ?? 0) + dt;
+          r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
+          r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
+          const airAlign = 1 - Math.exp(-TUNING.stunt.airborneAlignRate * dt);
+          const rn = rotateNormalTowardUp(
+            r.surfaceNormalX ?? 0,
+            r.surfaceNormalY ?? 1,
+            r.surfaceNormalZ ?? 0,
+            airAlign,
+          );
+          r.surfaceNormalX = rn.x;
+          r.surfaceNormalY = rn.y;
+          r.surfaceNormalZ = rn.z;
+        } else if (surfPhys.staysGlued) {
+          // Smoothly adhere to deck surface and align normal
+          r.grounded = true;
+          r.airborneTimer = 0;
+          r.vy = 0;
+          const yBlend = 1 - Math.exp(-16 * dt);
+          r.y = (r.y ?? 0) + (activeStunt.y - (r.y ?? 0)) * yBlend;
+          const nBlend = 1 - Math.exp(-TUNING.stunt.surfaceAlignRate * dt);
+          const rn = slerpUnitVectors(
+            r.surfaceNormalX ?? 0,
+            r.surfaceNormalY ?? 1,
+            r.surfaceNormalZ ?? 0,
+            activeStunt.nx,
+            activeStunt.ny,
+            activeStunt.nz,
+            nBlend,
+          );
+          r.surfaceNormalX = rn.x;
+          r.surfaceNormalY = rn.y;
+          r.surfaceNormalZ = rn.z;
+
+          // Smooth raised side guardrail containment so cars don't clip or hard-snap laterally
+          const railLimit = Math.max(2.5, activeStunt.halfWidth - BUGGY_RADIUS * 0.85);
+          if (Math.abs(activeStunt.lateral) > railLimit) {
+            const sign = activeStunt.lateral >= 0 ? 1 : -1;
+            const clampedLat = sign * railLimit;
+            const targetX = activeStunt.x + activeStunt.rx * clampedLat;
+            const targetZ = activeStunt.z + activeStunt.rz * clampedLat;
+            const railBlend = 1 - Math.exp(-22 * dt);
+            r.x += (targetX - r.x) * railBlend;
+            r.z += (targetZ - r.z) * railBlend;
+            const vn = r.vx * activeStunt.rx + r.vz * activeStunt.rz;
+            if (vn * sign > 0) {
+              r.vx -= activeStunt.rx * vn * (1 + TUNING.stunt.guardrailRestitution * 0.45);
+              r.vz -= activeStunt.rz * vn * (1 + TUNING.stunt.guardrailRestitution * 0.45);
+            }
+          }
+        } else {
+          // Below minimum speed on steep bank/inversion: gravity pulls car off naturally
+          r.grounded = false;
+          r.airborneTimer = (r.airborneTimer ?? 0) + dt;
+          r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
+          r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
+          const airAlign = 1 - Math.exp(-TUNING.stunt.airborneAlignRate * dt);
+          const rn = rotateNormalTowardUp(
+            r.surfaceNormalX ?? 0,
+            r.surfaceNormalY ?? 1,
+            r.surfaceNormalZ ?? 0,
+            airAlign,
+          );
+          r.surfaceNormalX = rn.x;
+          r.surfaceNormalY = rn.y;
+          r.surfaceNormalZ = rn.z;
+          if (r.y <= 0.01) {
+            r.y = 0;
+            r.vy = 0;
+            r.grounded = true;
+            r.airborneTimer = 0;
+          }
+        }
+      } else {
+        r.onStuntKind = null;
+        if ((r.y ?? 0) > 0.02) {
+          r.grounded = false;
+          r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
+          r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
+          if (r.y <= 0.02) {
+            r.y = 0;
+            r.vy = 0;
+            r.grounded = true;
+            r.airborneTimer = 0;
+          }
+        } else {
+          r.y = 0;
+          r.vy = 0;
+          r.grounded = true;
+          r.airborneTimer = 0;
+        }
+        const nBlend = 1 - Math.exp(-10 * dt);
         const rn = rotateNormalTowardUp(
           r.surfaceNormalX ?? 0,
           r.surfaceNormalY ?? 1,
           r.surfaceNormalZ ?? 0,
-          airAlign,
-        );
-        r.surfaceNormalX = rn.x;
-        r.surfaceNormalY = rn.y;
-        r.surfaceNormalZ = rn.z;
-      } else if (surfPhys.staysGlued) {
-        // Smoothly adhere to deck surface and align normal
-        r.grounded = true;
-        r.airborneTimer = 0;
-        r.vy = 0;
-        const yBlend = 1 - Math.exp(-16 * dt);
-        r.y = (r.y ?? 0) + (activeStunt.y - (r.y ?? 0)) * yBlend;
-        const nBlend = 1 - Math.exp(-TUNING.stunt.surfaceAlignRate * dt);
-        const rn = slerpUnitVectors(
-          r.surfaceNormalX ?? 0,
-          r.surfaceNormalY ?? 1,
-          r.surfaceNormalZ ?? 0,
-          activeStunt.nx,
-          activeStunt.ny,
-          activeStunt.nz,
           nBlend,
         );
         r.surfaceNormalX = rn.x;
         r.surfaceNormalY = rn.y;
         r.surfaceNormalZ = rn.z;
-
-        // Smooth raised side guardrail containment so cars don't clip or hard-snap laterally
-        const railLimit = Math.max(2.5, activeStunt.halfWidth - BUGGY_RADIUS * 0.85);
-        if (Math.abs(activeStunt.lateral) > railLimit) {
-          const sign = activeStunt.lateral >= 0 ? 1 : -1;
-          const clampedLat = sign * railLimit;
-          const targetX = activeStunt.x + activeStunt.rx * clampedLat;
-          const targetZ = activeStunt.z + activeStunt.rz * clampedLat;
-          const railBlend = 1 - Math.exp(-22 * dt);
-          r.x += (targetX - r.x) * railBlend;
-          r.z += (targetZ - r.z) * railBlend;
-          const vn = r.vx * activeStunt.rx + r.vz * activeStunt.rz;
-          if (vn * sign > 0) {
-            r.vx -= activeStunt.rx * vn * (1 + TUNING.stunt.guardrailRestitution * 0.45);
-            r.vz -= activeStunt.rz * vn * (1 + TUNING.stunt.guardrailRestitution * 0.45);
-          }
-        }
-      } else {
-        // Below minimum speed on steep bank/inversion: gravity pulls car off naturally
-        r.grounded = false;
-        r.airborneTimer = (r.airborneTimer ?? 0) + dt;
-        r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
-        r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
-        const airAlign = 1 - Math.exp(-TUNING.stunt.airborneAlignRate * dt);
-        const rn = rotateNormalTowardUp(
-          r.surfaceNormalX ?? 0,
-          r.surfaceNormalY ?? 1,
-          r.surfaceNormalZ ?? 0,
-          airAlign,
-        );
-        r.surfaceNormalX = rn.x;
-        r.surfaceNormalY = rn.y;
-        r.surfaceNormalZ = rn.z;
-        if (r.y <= 0.01) {
-          r.y = 0;
-          r.vy = 0;
-          r.grounded = true;
-          r.airborneTimer = 0;
-        }
       }
-    } else {
-      r.onStuntKind = null;
-      if ((r.y ?? 0) > 0.02) {
-        r.grounded = false;
-        r.vy = (r.vy ?? 0) - TUNING.stunt.gravity * dt;
-        r.y = Math.max(0, (r.y ?? 0) + r.vy * dt);
-        if (r.y <= 0.02) {
-          r.y = 0;
-          r.vy = 0;
-          r.grounded = true;
-          r.airborneTimer = 0;
-        }
-      } else {
-        r.y = 0;
-        r.vy = 0;
-        r.grounded = true;
-        r.airborneTimer = 0;
-      }
-      const nBlend = 1 - Math.exp(-10 * dt);
-      const rn = rotateNormalTowardUp(
-        r.surfaceNormalX ?? 0,
-        r.surfaceNormalY ?? 1,
-        r.surfaceNormalZ ?? 0,
-        nBlend,
-      );
-      r.surfaceNormalX = rn.x;
-      r.surfaceNormalY = rn.y;
-      r.surfaceNormalZ = rn.z;
     }
 
     // Water physics: gate on elevation so overhead loops/stunts above rivers stay dry
     r.wasInWater = r.inWater;
-    r.inWater = (r.y ?? 0) < 1.8 && isInsideRiver(r.x, r.z, track);
+    r.inWater = !onLoopRail && (r.y ?? 0) < 1.8 && isInsideRiver(r.x, r.z, track);
     if (r.inWater && !r.isBoosting) {
       const resist = r.isPlayer ? computeEffectiveCarStats(spec, state.playerUpgrades).offroadPenaltyResist : spec.offroadPenaltyResist;
       const waterDrag = Math.exp(-(0.92 * (1 - resist * 0.4)) * dt);
@@ -954,6 +1101,12 @@ export function stepRace(
       if (!r.wasInWater && Math.hypot(r.vx, r.vz) > 8) {
         events.enteredWater = true;
       }
+    }
+
+    // Skip flat 2D off-road drag & ground corridor wall snapping while riding a 3D loop arc
+    if (onLoopRail) {
+      updateProgress(r, track, state.elapsed, state.totalLaps, r.trackS);
+      continue;
     }
 
     // Off-road sand drag & canyon/shortcut corridor bounds
@@ -1292,6 +1445,7 @@ export function stepRace(
       const a = state.racers[i];
       const b = state.racers[j];
       if (a.eliminated || b.eliminated) continue;
+      if (Math.abs((a.y ?? 0) - (b.y ?? 0)) > 2.6) continue;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const minDist = BUGGY_RADIUS * 1.85;
@@ -1529,6 +1683,12 @@ export function respawnRacerToSafeAnchor(racer: RacerState, track: TrackData): v
   racer.grounded = true;
   racer.airborneTimer = 0;
   racer.onStuntKind = null;
+  racer.stuntId = null;
+  racer.stuntU = 0;
+  racer.stuntLat = 0;
+  racer.surfaceFwdX = undefined;
+  racer.surfaceFwdY = undefined;
+  racer.surfaceFwdZ = undefined;
   racer.surfaceNormalX = 0;
   racer.surfaceNormalY = 1;
   racer.surfaceNormalZ = 0;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getRoadProfile, RoadProfile } from './roadProfiles';
 import { GameTextures } from './textures';
+import { isArcInStuntZone } from './stunts';
 import { TrackData, sampleTrackAt } from './track';
 
 export interface RoadWetnessHandle {
@@ -446,6 +447,8 @@ function buildSplineRibbonStrip(
     dashLen?: number;
     gapLen?: number;
     skipRivers?: boolean;
+    skipGroundedStunts?: boolean;
+    skipAllStunts?: boolean;
     filterFn?: (i: number, curv: number) => boolean;
   },
 ): THREE.Mesh | null {
@@ -465,6 +468,20 @@ function buildSplineRibbonStrip(
 
     if (dashed && sm.s % dashPeriod > dashLen) continue;
     if (skipRivers && (isNearRiver(track, sm.x, sm.z, 2.2) || isNearRiver(track, next.x, next.z, 2.2))) {
+      continue;
+    }
+    if (
+      opts?.skipGroundedStunts &&
+      (isArcInStuntZone(track.stunts, track.totalLength, sm.s, 1.5, ['half-pipe', 'gap-jump']) ||
+        isArcInStuntZone(track.stunts, track.totalLength, next.s, 1.5, ['half-pipe', 'gap-jump']))
+    ) {
+      continue;
+    }
+    if (
+      opts?.skipAllStunts &&
+      (isArcInStuntZone(track.stunts, track.totalLength, sm.s, 2.0) ||
+        isArcInStuntZone(track.stunts, track.totalLength, next.s, 2.0))
+    ) {
       continue;
     }
     if (opts?.filterFn) {
@@ -559,11 +576,17 @@ export function buildRoadSurfaceAndDetails(
     roadArcs[i * 2 + 1] = arcLen;
 
     if (i < n) {
-      const a = i * 2;
-      const b = i * 2 + 1;
-      const c = (i + 1) * 2;
-      const d = (i + 1) * 2 + 1;
-      indices.push(a, b, c, b, d, c);
+      const sNext = samples[(i + 1) % n];
+      const insideGroundedStunt =
+        isArcInStuntZone(track.stunts, track.totalLength, s.s, -3.5, ['half-pipe', 'gap-jump']) &&
+        isArcInStuntZone(track.stunts, track.totalLength, sNext.s, -3.5, ['half-pipe', 'gap-jump']);
+      if (!insideGroundedStunt) {
+        const a = i * 2;
+        const b = i * 2 + 1;
+        const c = (i + 1) * 2;
+        const d = (i + 1) * 2 + 1;
+        indices.push(a, b, c, b, d, c);
+      }
     }
   }
 
@@ -738,10 +761,10 @@ export function buildRoadSurfaceAndDetails(
       const outerLat = side * (roadHalfWidth + profile.shoulderWidth);
       const base = i * 6;
       shPos[base] = s.x + s.nx * innerLat;
-      shPos[base + 1] = 0.022;
+      shPos[base + 1] = 0.032;
       shPos[base + 2] = s.z + s.nz * innerLat;
       shPos[base + 3] = s.x + s.nx * outerLat;
-      shPos[base + 4] = -0.05; // slopes gently flush down into terrain apron
+      shPos[base + 4] = -0.08; // slopes gently flush down into terrain apron
       shPos[base + 5] = s.z + s.nz * outerLat;
 
       const vCoord = (i === n ? track.totalLength : s.s) / 8;
@@ -751,6 +774,13 @@ export function buildRoadSurfaceAndDetails(
       shUv[i * 4 + 3] = vCoord;
 
       if (i < n) {
+        const sNext = samples[(i + 1) % n];
+        if (
+          isArcInStuntZone(track.stunts, track.totalLength, s.s, -2.5, ['half-pipe', 'gap-jump']) &&
+          isArcInStuntZone(track.stunts, track.totalLength, sNext.s, -2.5, ['half-pipe', 'gap-jump'])
+        ) {
+          continue;
+        }
         const a = i * 2;
         const b = i * 2 + 1;
         const c = (i + 1) * 2;
@@ -794,7 +824,9 @@ export function buildRoadSurfaceAndDetails(
     const walkMatrices: THREE.Matrix4[] = [];
 
     for (let i = 0; i < curbSteps; i++) {
-      const sm = sampleTrackAt(track, i * curbStep);
+      const sArc = i * curbStep;
+      if (isArcInStuntZone(track.stunts, track.totalLength, sArc, 3.0)) continue;
+      const sm = sampleTrackAt(track, sArc);
       const yaw = Math.atan2(-sm.tx, -sm.tz);
       for (const side of [-1, 1]) {
         const cx = sm.x + sm.nx * side * (roadHalfWidth + 0.18);
@@ -847,31 +879,33 @@ export function buildRoadSurfaceAndDetails(
         0.22,
         0.048,
         rumbleMat,
-        { dashed: true, dashLen: 0.65, gapLen: 0.85, skipRivers: true },
+        { dashed: true, dashLen: 0.65, gapLen: 0.85, skipRivers: true, skipAllStunts: true },
       );
       if (strip) worldGroup.add(strip);
     }
   }
 
-  // Selective low-profile motorsport apex curbs ONLY on genuinely tight corners
+  // Continuous, low-profile flush motorsport apex curbs (zero floating gaps or protruding bricks)
   const apexBaseMat = new THREE.MeshStandardMaterial({ color: profile.curbBaseColor, roughness: 0.78 });
   const apexAccMat = new THREE.MeshStandardMaterial({ color: profile.curbAccentColor, roughness: 0.68 });
-  const apexGeo = new THREE.BoxGeometry(0.68, 0.11, 2.8);
+  const curbSegArc = track.totalLength / n;
+  const apexGeo = new THREE.BoxGeometry(0.64, 0.075, curbSegArc * 1.12);
   const apexBaseMats: THREE.Matrix4[] = [];
   const apexAccMats: THREE.Matrix4[] = [];
-  for (let i = 0; i < n; i += 2) {
+  for (let i = 0; i < n; i++) {
+    const sm = track.samples[i];
+    if (isArcInStuntZone(track.stunts, track.totalLength, sm.s, 4.0)) continue;
     const curv = sampleCurvatureAtIndex(track, i, 5);
     if (!profile.continuousRacingCurbs && Math.abs(curv) < profile.apexCurbThreshold) continue;
-    const sm = track.samples[i];
-    const innerSide = curv > 0 ? 1 : -1;
-    const ax = sm.x + sm.nx * innerSide * (roadHalfWidth + 0.16);
-    const az = sm.z + sm.nz * innerSide * (roadHalfWidth + 0.16);
+    const innerSide = curv >= 0 ? 1 : -1;
+    const ax = sm.x + sm.nx * innerSide * (roadHalfWidth + 0.32);
+    const az = sm.z + sm.nz * innerSide * (roadHalfWidth + 0.32);
     if (isNearRiver(track, ax, az, 4.0) || isNearShortcutInterior(track, ax, az, 2.5)) continue;
-    dummy.position.set(ax, 0.055, az);
+    dummy.position.set(ax, 0.036, az);
     dummy.rotation.set(0, Math.atan2(-sm.tx, -sm.tz), 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
-    if ((i / 2) % 2 === 0) apexBaseMats.push(dummy.matrix.clone());
+    if (i % 2 === 0) apexBaseMats.push(dummy.matrix.clone());
     else apexAccMats.push(dummy.matrix.clone());
   }
   if (apexBaseMats.length > 0) {
@@ -918,7 +952,10 @@ export function buildRoadSurfaceAndDetails(
   // Centerline matching biome RoadProfile
   if (profile.centerLineStyle === 'double-yellow' || profile.centerLineStyle === 'double-white') {
     for (const off of [-0.21, 0.21]) {
-      const m = buildSplineRibbonStrip(track, off, 0.095, 0.056, centerMat, { skipRivers: true });
+      const m = buildSplineRibbonStrip(track, off, 0.095, 0.056, centerMat, {
+        skipRivers: true,
+        skipGroundedStunts: true,
+      });
       if (m) worldGroup.add(m);
     }
   } else if (profile.centerLineStyle === 'worn-yellow') {
@@ -927,6 +964,7 @@ export function buildRoadSurfaceAndDetails(
       dashLen: 4.8,
       gapLen: 6.4,
       skipRivers: true,
+      skipGroundedStunts: true,
     });
     if (m) worldGroup.add(m);
   } else {
@@ -936,6 +974,7 @@ export function buildRoadSurfaceAndDetails(
       dashLen: 3.8,
       gapLen: 5.4,
       skipRivers: true,
+      skipGroundedStunts: true,
     });
     if (m) worldGroup.add(m);
   }
@@ -944,6 +983,7 @@ export function buildRoadSurfaceAndDetails(
   for (const side of [-1, 1]) {
     const edge = buildSplineRibbonStrip(track, side * (roadHalfWidth - 0.85), 0.115, 0.055, edgeMat, {
       skipRivers: true,
+      skipGroundedStunts: true,
     });
     if (edge) worldGroup.add(edge);
   }
@@ -1003,7 +1043,9 @@ export function buildRoadSurfaceAndDetails(
     cwGeo.rotateX(-Math.PI / 2);
     const cwMatrices: THREE.Matrix4[] = [];
     for (const rel of [0.14, 0.44, 0.72]) {
-      const sm = sampleTrackAt(track, rel * track.totalLength);
+      const sArc = rel * track.totalLength;
+      if (isArcInStuntZone(track.stunts, track.totalLength, sArc, 14)) continue;
+      const sm = sampleTrackAt(track, sArc);
       if (isNearRiver(track, sm.x, sm.z, 12)) continue;
       const yaw = Math.atan2(-sm.tx, -sm.tz);
       for (let lat = -(roadHalfWidth - 1.8); lat <= roadHalfWidth - 1.8; lat += 1.25) {
@@ -1040,7 +1082,7 @@ export function buildRoadSurfaceAndDetails(
       const curv = Math.abs(sampleCurvatureAtIndex(track, i, 5));
       if (curv > 0.14) continue;
       const sm = track.samples[i];
-      if (isNearRiver(track, sm.x, sm.z, 10)) continue;
+      if (isNearRiver(track, sm.x, sm.z, 10) || isArcInStuntZone(track.stunts, track.totalLength, sm.s, 8)) continue;
       const yaw = Math.atan2(sm.tx, sm.tz);
       for (const laneLat of [-roadHalfWidth * 0.42, roadHalfWidth * 0.42]) {
         dummy.position.set(sm.x + sm.nx * laneLat, 0.057, sm.z + sm.nz * laneLat);
@@ -1080,7 +1122,9 @@ export function buildRoadSurfaceAndDetails(
     const step = profile.roadStudSpacing;
     const count = Math.floor(track.totalLength / step);
     for (let i = 0; i < count; i++) {
-      const sm = sampleTrackAt(track, i * step + 3);
+      const sArc = i * step + 3;
+      if (isArcInStuntZone(track.stunts, track.totalLength, sArc, 4.0)) continue;
+      const sm = sampleTrackAt(track, sArc);
       if (isNearRiver(track, sm.x, sm.z, 3.0)) continue;
       const yaw = Math.atan2(-sm.tx, -sm.tz);
       // Center + both edge line studs
