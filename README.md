@@ -1,7 +1,7 @@
-# Salmon Drift — v5.6
+# Salmon Drift — v5.7
 
 A browser-based 3D drift-racing game built with **React 19 + TypeScript + Vite + Three.js (r188)**.
-Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds and continuous **3D stunt sections**) with **26 customizable cars** (including the flagship **HYPERION ULTRA-X**), **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and **Jolt Physics WebAssembly** as the primary physics backend (with automatic fallback to `StandardPhysicsBackend`).
+Race across **24 circuits** (desert canyons, volcanic coasts, alpine snow, neon streets, LEGO/cartoon courses, and F1 GP tracks with 360° circle drive-arounds and continuous **3D stunt sections**) with **26 customizable cars** (including the flagship **HYPERION ULTRA-X**), **7 race modes**, an interactive **3D showroom garage**, replays, photo mode, gamepad/touch controls, and deterministic **Standard Drift** physics (with optional **Jolt Physics WebAssembly** beta backend).
 
 ---
 
@@ -20,7 +20,13 @@ The production build uses relative asset URLs (`base: './'`) so it deploys clean
 
 ---
 
-## Release Highlights (v3.5 – v5.6)
+## Release Highlights (v3.5 – v5.7)
+
+### v5.7 — Instant Start Race, Post-FX Effect Isolation & Physics Stability Fix
+- **18× Faster Race Start (`src/game/desertScene.ts`)**: Added `buildRigSignature()` caching so `resetState()` skips destroying and rebuilding all 6 car rigs (plus `optimizeObject3DTree()` vertex welding and shader recompilation) when the roster/car/customizations match the title screen. Also fired `onPhaseChange('playing')` immediately without stalling the click handler on a redundant synchronous `renderNow()`.
+- **No-Op Guard on Quality Updates (`src/game/desertScene.ts`)**: Cached last-applied quality tier, viewport size, and DPR in `applyResolvedQuality()` so unrelated preference updates (audio, minimap, keybindings) no longer reallocate renderer/composer buffers or dirty the shadow map.
+- **Dedicated Post-Processing Effect Instances (`src/game/engine/postProcessing.ts`)**: Stopped sharing `BloomEffect`, `VignetteEffect`, and `ToneMappingEffect` instances across `highPass` and `mediumPass`.
+- **Standard Drift Default + Jolt WASM Hardening (`src/game/storage/localSettings.ts`, `joltBackend.ts`, `SettingsModal.tsx`)**: Reverted the default physics backend to `standard` (migrating `v2` preferences to `salmon_drift_prefs_v3` so existing v5.5/v5.6 profiles move off the crashing `jolt-wasm` default), skipped stunt triangle extraction when not running Jolt, filtered degenerate/non-finite triangles, destroyed `shapeResult`/`meshSettings`/`triList` in `finally`, and sized Jolt body pools to `1024/1024/512`.
 
 ### v5.6 — GPU Fill-Rate Optimization, Real Quality Tier Scaling & Sky Clipping Fix
 - **Real Per-Tier DPR & Composer Scaling (`src/game/engine/postProcessing.ts`, `desertScene.ts`)**: Added `getTierPixelRatio()` (`low: 1.0`, `medium: 1.25`, `high: Math.min(devicePixelRatio, 2)`) and resized both the WebGL renderer and `EffectComposer` whenever quality tier changes.

@@ -243,7 +243,7 @@ export default function App() {
     engineRef.current?.setKeyBindings(prefs.keyBindings);
     engineRef.current?.setGraphicsQuality(prefs.ui.graphicsQuality ?? 'auto');
     engineRef.current?.setPerfOverlayVisible(Boolean(prefs.ui.showPerfOverlay));
-    void engineRef.current?.setPhysicsBackend(prefs.ui.physicsBackend ?? 'jolt-wasm');
+    void engineRef.current?.setPhysicsBackend(prefs.ui.physicsBackend ?? 'standard');
     engineRef.current?.setLaunchOptions({ difficulty: prefs.difficulty });
     setSelectedDifficulty(prefs.difficulty);
     setMuted(prefs.audio.muted);
@@ -823,7 +823,7 @@ export default function App() {
     engine.setKeyBindings(prefsRef.current.keyBindings);
     engine.setGraphicsQuality(prefsRef.current.ui.graphicsQuality ?? 'auto');
     engine.setPerfOverlayVisible(Boolean(prefsRef.current.ui.showPerfOverlay));
-    void engine.setPhysicsBackend(prefsRef.current.ui.physicsBackend ?? 'jolt-wasm');
+    void engine.setPhysicsBackend(prefsRef.current.ui.physicsBackend ?? 'standard');
 
     engineRef.current = engine;
     const initMinimap = engine.getTrackMinimapData();

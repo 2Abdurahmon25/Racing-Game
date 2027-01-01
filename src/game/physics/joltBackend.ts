@@ -105,9 +105,9 @@ export class JoltPhysicsBackend implements PhysicsBackend {
       );
 
       const settings = new Jolt.JoltSettings();
-      settings.mMaxBodies = 4096;
-      settings.mMaxBodyPairs = 4096;
-      settings.mMaxContactConstraints = 2048;
+      settings.mMaxBodies = 1024;
+      settings.mMaxBodyPairs = 1024;
+      settings.mMaxContactConstraints = 512;
       settings.mObjectLayerPairFilter = objPairFilter;
       settings.mBroadPhaseLayerInterface = bpInterface;
       settings.mObjectVsBroadPhaseLayerFilter = objVsBpFilter;
@@ -256,47 +256,75 @@ export class JoltPhysicsBackend implements PhysicsBackend {
       this.ref.stuntBodyId = null;
     }
 
+    let triList: any = null;
+    let meshSettings: any = null;
+    let shapeResult: any = null;
     try {
-      const triList = new Jolt.TriangleList();
+      triList = new Jolt.TriangleList();
       const triCount = Math.floor(tris.length / 9);
+      let validTris = 0;
       for (let i = 0; i < triCount; i++) {
         const o = i * 9;
-        const v0 = new Jolt.Vec3(tris[o], tris[o + 1], tris[o + 2]);
-        const v1 = new Jolt.Vec3(tris[o + 3], tris[o + 4], tris[o + 5]);
-        const v2 = new Jolt.Vec3(tris[o + 6], tris[o + 7], tris[o + 8]);
+        const x0 = tris[o], y0 = tris[o + 1], z0 = tris[o + 2];
+        const x1 = tris[o + 3], y1 = tris[o + 4], z1 = tris[o + 5];
+        const x2 = tris[o + 6], y2 = tris[o + 7], z2 = tris[o + 8];
+        if (
+          !Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(z0) ||
+          !Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1) ||
+          !Number.isFinite(x2) || !Number.isFinite(y2) || !Number.isFinite(z2)
+        ) {
+          continue;
+        }
+        const ax = x1 - x0, ay = y1 - y0, az = z1 - z0;
+        const bx = x2 - x0, by = y2 - y0, bz = z2 - z0;
+        const cx = ay * bz - az * by;
+        const cy = az * bx - ax * bz;
+        const cz = ax * by - ay * bx;
+        if (cx * cx + cy * cy + cz * cz < 1e-6) continue;
+
+        const v0 = new Jolt.Vec3(x0, y0, z0);
+        const v1 = new Jolt.Vec3(x1, y1, z1);
+        const v2 = new Jolt.Vec3(x2, y2, z2);
         const t = new Jolt.Triangle(v0, v1, v2);
         triList.push_back(t);
         Jolt.destroy(t);
         Jolt.destroy(v2);
         Jolt.destroy(v1);
         Jolt.destroy(v0);
+        validTris++;
       }
-      const meshSettings = new Jolt.MeshShapeSettings(triList);
-      const shapeResult = meshSettings.Create();
+      if (validTris === 0) return;
+
+      meshSettings = new Jolt.MeshShapeSettings(triList);
+      shapeResult = meshSettings.Create();
       if (shapeResult && !shapeResult.HasError?.()) {
         const shape = shapeResult.Get();
-        const origin = new Jolt.RVec3(0, 0, 0);
-        const identity = new Jolt.Quat(0, 0, 0, 1);
-        const bodySettings = new Jolt.BodyCreationSettings(
-          shape,
-          origin,
-          identity,
-          Jolt.EMotionType_Static,
-          LAYER_NON_MOVING,
-        );
-        this.ref.stuntBodyId = bodyInterface.CreateAndAddBody(
-          bodySettings,
-          Jolt.EActivation_DontActivate,
-        );
-        Jolt.destroy(bodySettings);
-        Jolt.destroy(identity);
-        Jolt.destroy(origin);
+        if (shape) {
+          const origin = new Jolt.RVec3(0, 0, 0);
+          const identity = new Jolt.Quat(0, 0, 0, 1);
+          const bodySettings = new Jolt.BodyCreationSettings(
+            shape,
+            origin,
+            identity,
+            Jolt.EMotionType_Static,
+            LAYER_NON_MOVING,
+          );
+          this.ref.stuntBodyId = bodyInterface.CreateAndAddBody(
+            bodySettings,
+            Jolt.EActivation_DontActivate,
+          );
+          Jolt.destroy(bodySettings);
+          Jolt.destroy(identity);
+          Jolt.destroy(origin);
+        }
       }
-      Jolt.destroy(meshSettings);
-      Jolt.destroy(triList);
     } catch (err) {
       this.fallbackReason =
         err instanceof Error ? `Stunt mesh error: ${err.message}` : 'Failed to build Jolt stunt mesh';
+    } finally {
+      if (shapeResult) Jolt.destroy(shapeResult);
+      if (meshSettings) Jolt.destroy(meshSettings);
+      if (triList) Jolt.destroy(triList);
     }
   }
 

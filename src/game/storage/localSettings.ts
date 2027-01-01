@@ -1,7 +1,7 @@
 import { TUNING } from '../physics/tuning';
 import { CameraComfortMode, ChaseCameraPreset, DifficultyLevel, GraphicsQuality, KeyBindings, LocalPreferences, PhysicsBackendMode } from '../types';
 
-const PREFS_KEY = 'salmon_drift_prefs_v2';
+const PREFS_KEY = 'salmon_drift_prefs_v3';
 
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   accelerate: 'KeyW',
@@ -39,7 +39,7 @@ export const DEFAULT_LOCAL_PREFERENCES: LocalPreferences = {
     cameraSmoothness: 1.0,
     showTelemetryBar: true,
     graphicsQuality: 'auto',
-    physicsBackend: 'jolt-wasm',
+    physicsBackend: 'standard',
     cameraComfort: 'full-roll',
   },
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
@@ -72,8 +72,11 @@ export function loadLocalPreferences(): LocalPreferences {
   const def = structuredClone(DEFAULT_LOCAL_PREFERENCES);
   try {
     if (typeof window === 'undefined' || !window.localStorage) return def;
+    const currentRaw = window.localStorage.getItem(PREFS_KEY);
+    const isLegacyMigration = currentRaw === null;
     const raw =
-      window.localStorage.getItem(PREFS_KEY) ??
+      currentRaw ??
+      window.localStorage.getItem('salmon_drift_prefs_v2') ??
       window.localStorage.getItem('salmon_drift_prefs_v1');
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<LocalPreferences>;
@@ -120,11 +123,13 @@ export function loadLocalPreferences(): LocalPreferences {
         )
           ? (parsed.ui?.graphicsQuality as GraphicsQuality)
           : 'auto',
-        physicsBackend: (['standard', 'jolt-wasm'] as PhysicsBackendMode[]).includes(
-          parsed.ui?.physicsBackend as PhysicsBackendMode,
-        )
-          ? (parsed.ui?.physicsBackend as PhysicsBackendMode)
-          : 'jolt-wasm',
+        physicsBackend:
+          !isLegacyMigration &&
+          (['standard', 'jolt-wasm'] as PhysicsBackendMode[]).includes(
+            parsed.ui?.physicsBackend as PhysicsBackendMode,
+          )
+            ? (parsed.ui?.physicsBackend as PhysicsBackendMode)
+            : 'standard',
         cameraComfort: (['full-roll', 'horizon-locked'] as CameraComfortMode[]).includes(
           parsed.ui?.cameraComfort as CameraComfortMode,
         )

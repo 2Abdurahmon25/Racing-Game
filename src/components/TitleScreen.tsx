@@ -109,6 +109,7 @@ const BIOME_FILTERS: Array<{ id: MapBiomeGroup | 'all'; label: string }> = [
 ];
 
 const V51_CHANGES = [
+  'v5.7 Instant Start Race & Stability Fix: Eliminated the 3.5s car-rig rebuild stall on Start Race by caching car rig signatures, stopped redundant quality/framebuffer reallocations on unrelated setting changes, gave medium post-processing its own Effect instances, and restored Standard Drift as the default physics engine (auto-migrating v5.6 profiles) while keeping Jolt WASM fixed and selectable as Beta.',
   'v5.6 GPU Fill-Rate & Quality Tier Fix: Added real per-tier DPR/composer scaling (Low 1.0x, Medium 1.25x, High up to 2.0x), bypassed the HalfFloat composer/SMAA/bloom/optics completely on Low tier, disabled SMAA on Medium, scaled shadow maps (1024/512/off), and skipped half-res fog sheets on Low.',
   'Scene Stats Caching & Sky Clipping Fix: Gated full estimateSceneStats() scene traversals behind F3 perf overlay visibility (every 24 frames), and raised camera/fog far plane from 1150 to 2200 so the 1400-radius sky dome never clips.',
   'v5.5 Continuous Stunts & Jolt Primary Solver: Fixed loop-de-loop C0/C1 entry/exit continuity, unified half-pipe cross-section mesh & Jolt WASM triangle colliders, elevated river water gating, and safe-anchor instant respawn (R).',
@@ -401,7 +402,7 @@ export function TitleScreen({
               className="pointer-events-auto flex cursor-pointer items-center gap-1 rounded-md border border-orange-400/50 bg-orange-500/20 px-2.5 py-1 font-display text-[11px] font-extrabold tracking-[0.14em] text-orange-300 uppercase backdrop-blur-md transition hover:border-orange-300 hover:bg-orange-500/30"
             >
               <Sparkles className="h-3 w-3" />
-              <span>V5.6</span>
+              <span>V5.7</span>
             </button>
           </div>
           <p className="hud-shadow mt-1.5 flex items-center gap-1.5 truncate text-[11px] font-semibold tracking-[0.12em] text-slate-200/95 uppercase sm:text-xs">
@@ -875,13 +876,13 @@ export function TitleScreen({
         </p>
       </div>
 
-      {/* v5.6 Changelog Modal */}
+      {/* v5.7 Changelog Modal */}
       {showChangelog && (
         <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Salmon Drift v5.6 Changes"
+            aria-label="Salmon Drift v5.7 Changes"
             className="glass-panel-strong animate-glass-in flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-hidden rounded-2xl p-5 select-text sm:p-6"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -890,7 +891,7 @@ export function TitleScreen({
                   Release Notes
                 </span>
                 <h2 className="font-display mt-0.5 text-2xl font-bold text-white">
-                  Salmon Drift v5.6
+                  Salmon Drift v5.7
                 </h2>
               </div>
               <button

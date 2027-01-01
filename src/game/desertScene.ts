@@ -306,6 +306,11 @@ export class DesertRaceEngine {
   private perfOverlayVisible = false;
   private qualityPref: GraphicsQuality = 'auto';
   private qualityController: AutoQualityController;
+  private lastAppliedTier: ResolvedQualityTier | null = null;
+  private lastAppliedWidth = 0;
+  private lastAppliedHeight = 0;
+  private lastAppliedDpr = 0;
+  private lastRigSignature = '';
   private devTools: DevToolsHandle | null = null;
   private physicsBackend: PhysicsBackend = createPhysicsBackend('standard');
   private physicsBackendKind: PhysicsBackendKind = 'standard';
@@ -1038,7 +1043,11 @@ export class DesertRaceEngine {
     this.apronMesh.position.set(cfg.center.x, -2.6, cfg.center.z);
     this.stuntWorld = null;
     this.physicsBackend.loadTrackColliders(this.track.solidColliders, 0);
-    if (this.track.stunts && this.track.stunts.length > 0) {
+    if (
+      this.physicsBackendKind === 'jolt-wasm' &&
+      this.track.stunts &&
+      this.track.stunts.length > 0
+    ) {
       this.physicsBackend.loadStuntTriangles?.(buildStuntCollisionTriangles(this.track.stunts));
     }
     this.stuntWorld = buildStuntWorld(this.track, this.worldGroup, this.isSoftwareGl);
@@ -1243,41 +1252,57 @@ export class DesertRaceEngine {
 
   private applyResolvedQuality(tier: ResolvedQualityTier): void {
     const dpr = getTierPixelRatio(tier, this.isSoftwareGl);
-    this.renderer.setPixelRatio(dpr);
     const w = Math.max(1, this.container.clientWidth || window.innerWidth);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
-    this.renderer.setSize(w, h);
-    this.postFx?.setSize(w, h);
+    const tierChanged = this.lastAppliedTier !== tier;
+    const sizeChanged =
+      this.lastAppliedWidth !== w ||
+      this.lastAppliedHeight !== h ||
+      this.lastAppliedDpr !== dpr;
 
-    if (tier === 'high') {
-      this.sunLight.castShadow = !this.isSoftwareGl;
-      if (this.sunLight.shadow.mapSize.x !== 1024) {
-        this.sunLight.shadow.mapSize.set(1024, 1024);
-        this.sunLight.shadow.map?.dispose();
-        this.sunLight.shadow.map = null;
-      }
-    } else if (tier === 'medium') {
-      this.sunLight.castShadow = !this.isSoftwareGl;
-      if (this.sunLight.shadow.mapSize.x !== 512) {
-        this.sunLight.shadow.mapSize.set(512, 512);
-        this.sunLight.shadow.map?.dispose();
-        this.sunLight.shadow.map = null;
-      }
-    } else {
-      this.sunLight.castShadow = false;
-      if (this.sunLight.shadow.map) {
-        this.sunLight.shadow.map.dispose();
-        this.sunLight.shadow.map = null;
-      }
+    if (!tierChanged && !sizeChanged) return;
+
+    if (sizeChanged) {
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(w, h);
+      this.postFx?.setSize(w, h);
+      this.lastAppliedWidth = w;
+      this.lastAppliedHeight = h;
+      this.lastAppliedDpr = dpr;
     }
-    this.postFx?.setQuality(tier);
-    this.sandFogGroup.visible = this.state.phase !== 'garage' && tier !== 'low';
-    this.worldGroup.traverse((obj) => {
-      if (obj.name === 'river-reflector') {
-        obj.visible = tier === 'high';
+
+    if (tierChanged) {
+      this.lastAppliedTier = tier;
+      if (tier === 'high') {
+        this.sunLight.castShadow = !this.isSoftwareGl;
+        if (this.sunLight.shadow.mapSize.x !== 1024) {
+          this.sunLight.shadow.mapSize.set(1024, 1024);
+          this.sunLight.shadow.map?.dispose();
+          this.sunLight.shadow.map = null;
+        }
+      } else if (tier === 'medium') {
+        this.sunLight.castShadow = !this.isSoftwareGl;
+        if (this.sunLight.shadow.mapSize.x !== 512) {
+          this.sunLight.shadow.mapSize.set(512, 512);
+          this.sunLight.shadow.map?.dispose();
+          this.sunLight.shadow.map = null;
+        }
+      } else {
+        this.sunLight.castShadow = false;
+        if (this.sunLight.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          this.sunLight.shadow.map = null;
+        }
       }
-    });
-    this.shadowDirty = true;
+      this.postFx?.setQuality(tier);
+      this.sandFogGroup.visible = this.state.phase !== 'garage' && tier !== 'low';
+      this.worldGroup.traverse((obj) => {
+        if (obj.name === 'river-reflector') {
+          obj.visible = tier === 'high';
+        }
+      });
+      this.shadowDirty = true;
+    }
   }
 
   private syncStageVisibility(): void {
@@ -1300,7 +1325,32 @@ export class DesertRaceEngine {
     this.applySceneAtmosphere();
   }
 
-  private rebuildAllCarRigs(): void {
+  private buildRigSignature(): string {
+    const roster = this.state.racers
+      .map((r) => `${r.id}:${r.carId}:${r.color}:${r.isPlayer ? 1 : 0}`)
+      .join('|');
+    const ghostKey = this.launchOptions.mode === 'time-trial' ? this.selectedCarId : '';
+    const customKey = `${this.selectedRimFinish}|${this.selectedWheelStyle}|${this.selectedPaintFinish}|${this.selectedWindowTint}|${this.selectedCaliperColor}|${this.selectedExhaustStyle}|${this.selectedSpoilerStyle}|${this.selectedLiveryPattern}|${this.selectedUnderglowColor ?? 'none'}`;
+    return `${roster}#${ghostKey}#${customKey}`;
+  }
+
+  private rebuildAllCarRigs(force = false): void {
+    const signature = this.buildRigSignature();
+    const needsGhost = this.launchOptions.mode === 'time-trial';
+    if (
+      !force &&
+      signature === this.lastRigSignature &&
+      this.rigs.size === this.state.racers.length &&
+      Boolean(this.ghostRig) === needsGhost &&
+      this.state.racers.every((r) => this.rigs.has(r.id))
+    ) {
+      for (const rig of this.rigs.values()) {
+        rig.root.visible = true;
+      }
+      if (this.ghostRig) this.ghostRig.root.visible = false;
+      return;
+    }
+
     const protectedMats = sharedMaterialPool.getProtectedSet();
     for (const rig of this.rigs.values()) {
       this.scene.remove(rig.root);
@@ -1367,6 +1417,7 @@ export class DesertRaceEngine {
       this.ghostRig = ghost;
       this.scene.add(ghost.root);
     }
+    this.lastRigSignature = signature;
   }
 
   public setLaunchOptions(partial: Partial<RaceLaunchOptions>): void {
@@ -1500,6 +1551,7 @@ export class DesertRaceEngine {
     optimizeObject3DTree(newRig.root);
     this.rigs.set(player.id, newRig);
     this.scene.add(newRig.root);
+    this.lastRigSignature = this.buildRigSignature();
     this.shadowDirty = true;
 
     this.revFlashTimer = 0.72;
@@ -1515,51 +1567,61 @@ export class DesertRaceEngine {
     const player = getPlayerRacer(this.state);
     player.color = color;
     applyPaintColorToRig(this.rigs.get(player.id), color);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setPaintFinish(finish: PaintFinish): void {
     this.selectedPaintFinish = finish;
     applyPaintFinishToRig(this.rigs.get(getPlayerRacer(this.state).id), finish);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setRimFinish(finish: RimFinishId): void {
     this.selectedRimFinish = finish;
     applyRimFinishToRig(this.rigs.get(getPlayerRacer(this.state).id), finish);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setWheelStyle(style: WheelStyle): void {
     this.selectedWheelStyle = style;
     applyWheelStyleToRig(this.rigs.get(getPlayerRacer(this.state).id), style);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setWindowTint(tint: WindowTint): void {
     this.selectedWindowTint = tint;
     applyWindowTintToRig(this.rigs.get(getPlayerRacer(this.state).id), tint);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setCaliperColor(color: number): void {
     this.selectedCaliperColor = color;
     applyCaliperColorToRig(this.rigs.get(getPlayerRacer(this.state).id), color);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setExhaustStyle(style: ExhaustStyle): void {
     this.selectedExhaustStyle = style;
     applyExhaustStyleToRig(this.rigs.get(getPlayerRacer(this.state).id), style);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setSpoilerStyle(style: SpoilerStyle): void {
     this.selectedSpoilerStyle = style;
     applySpoilerStyleToRig(this.rigs.get(getPlayerRacer(this.state).id), style);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setLiveryPattern(pattern: LiveryPattern): void {
     this.selectedLiveryPattern = pattern;
     applyLiveryPatternToRig(this.rigs.get(getPlayerRacer(this.state).id), pattern);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setUnderglowColor(color: number | null): void {
     this.selectedUnderglowColor = color;
     applyUnderglowToRig(this.rigs.get(getPlayerRacer(this.state).id), color);
+    this.lastRigSignature = this.buildRigSignature();
   }
 
   public setGarageCameraPreset(preset: GarageCameraPreset): void {
@@ -1662,7 +1724,6 @@ export class DesertRaceEngine {
       this.syncStageVisibility();
       this.syncRigs(performance.now() * 0.001, 0);
       this.snapCamera();
-      this.renderNow();
       this.callbacks.onPhaseChange('playing');
     }
     this.emitHud();

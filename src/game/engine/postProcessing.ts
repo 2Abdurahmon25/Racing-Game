@@ -151,11 +151,24 @@ export function createPostProcessingPipeline(
     smaaEffect,
     toneMappingEffect,
   );
+  const mediumBloomEffect = new BloomEffect({
+    blendFunction: BlendFunction.ADD,
+    mipmapBlur: true,
+    luminanceThreshold: 1.08,
+    intensity: 0.22,
+  });
+  const mediumVignetteEffect = new VignetteEffect({
+    darkness: 0.26,
+    offset: 0.4,
+  });
+  const mediumToneMappingEffect = new ToneMappingEffect({
+    mode: ToneMappingMode.ACES_FILMIC,
+  });
   const mediumPass = new EffectPass(
     camera,
-    bloomEffect,
-    vignetteEffect,
-    toneMappingEffect,
+    mediumBloomEffect,
+    mediumVignetteEffect,
+    mediumToneMappingEffect,
   );
   composer.addPass(highPass);
   composer.addPass(mediumPass);
@@ -173,8 +186,8 @@ export function createPostProcessingPipeline(
     } else if (tier === 'medium') {
       highPass.enabled = false;
       mediumPass.enabled = true;
-      bloomEffect.intensity = 0.22;
-      vignetteEffect.darkness = 0.26;
+      mediumBloomEffect.intensity = 0.22;
+      mediumVignetteEffect.darkness = 0.26;
       speedOpticsEffect.setParams(0, 0, 0, 0);
       renderer.toneMapping = THREE.NoToneMapping;
     } else {
@@ -182,7 +195,9 @@ export function createPostProcessingPipeline(
       highPass.enabled = false;
       mediumPass.enabled = false;
       bloomEffect.intensity = 0.0;
+      mediumBloomEffect.intensity = 0.0;
       vignetteEffect.darkness = 0.0;
+      mediumVignetteEffect.darkness = 0.0;
       speedOpticsEffect.setParams(0, 0, 0, 0);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
     }
@@ -197,7 +212,9 @@ export function createPostProcessingPipeline(
     speedOpticsEffect,
     setQuality,
     setBloomIntensity: (intensity: number) => {
-      bloomEffect.intensity = Math.max(0, Math.min(2, intensity));
+      const clamped = Math.max(0, Math.min(2, intensity));
+      bloomEffect.intensity = clamped;
+      mediumBloomEffect.intensity = clamped * 0.55;
     },
     setSpeedOptics: (radialBlur: number, heatHaze: number, dofStrength: number, timeSec: number) => {
       if (currentTier !== 'high') {
